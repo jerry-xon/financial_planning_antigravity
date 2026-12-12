@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { invokePartnerApi } from '../lib/partnerApi';
 import { Loader, PageShell } from '../components/ui';
 import { CATEGORY_LABELS, daysBadge, formatDate, formatMoney } from '../lib/format';
+import { extractPlanPolicies } from '../lib/planPolicies';
 
 export function RenewalsPage() {
   const navigate = useNavigate();
@@ -15,8 +16,33 @@ export function RenewalsPage() {
     setLoading(true);
     setError('');
     try {
-      const data = await invokePartnerApi('crm_list_renewals', { within_days: within });
-      setRenewals(Array.isArray(data) ? data : []);
+      const clis = await invokePartnerApi('list_clients');
+      const clientList = Array.isArray(clis) ? clis : [];
+      const planResults = await Promise.all(
+        clientList.map((c) =>
+          invokePartnerApi('get_client_plan', { client_id: c.id }).catch(() => null),
+        ),
+      );
+      const data = clientList
+        .flatMap((c, idx) => extractPlanPolicies(c, planResults[idx]?.plan || null))
+        .filter((p) => p.days_until_due !== null && p.days_until_due <= within)
+        .sort((a, b) => String(a.next_premium_due_date).localeCompare(String(b.next_premium_due_date)))
+        .map((p) => ({
+          policy_id: p.id,
+          client_id: p.client_id,
+          client_name: p.partner_clients?.full_name || 'Client',
+          client_email: p.partner_clients?.email || '',
+          client_phone: p.partner_clients?.phone || '',
+          category: p.category,
+          insurer_name: p.insurer_name,
+          policy_no: p.policy_no,
+          plan_name: p.plan_name,
+          next_premium_due_date: p.next_premium_due_date,
+          days_until_due: p.days_until_due,
+          total_premium: p.total_premium,
+          sourced_by_partner: p.sourced_by_partner,
+        }));
+      setRenewals(data);
     } catch (err) {
       setError(err.message || 'Failed to load renewals');
     } finally {

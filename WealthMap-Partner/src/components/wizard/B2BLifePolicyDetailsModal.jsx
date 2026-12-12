@@ -9,11 +9,23 @@ export default function B2BLifePolicyDetailsModal({
   targetMember,
   policies,
   setPolicies,
+  partnerName = 'Partner',
 }) {
   if (!isOpen || !targetMember) return null;
 
   const memberName = targetMember.name || targetMember.relation;
   const relationLabel = targetMember.relation ? ` (${targetMember.relation})` : '';
+  const memberPolicies = (policies || []).filter(
+    (p) => p.insuredName === memberName && !p.isProposed,
+  );
+
+  const togglePolicySourced = (policyId, nextVal) => {
+    setPolicies((prev) =>
+      (prev || []).map((item) =>
+        item.id === policyId ? { ...item, sourcedByPartner: nextVal } : item,
+      ),
+    );
+  };
 
   return createPortal(
     <div
@@ -74,6 +86,76 @@ export default function B2BLifePolicyDetailsModal({
           setPolicies={setPolicies}
           isProposed={false}
         />
+
+        {memberPolicies.length > 0 && (
+          <div style={{ marginTop: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0f172a' }}>
+              Policy Sourcing
+            </div>
+            {memberPolicies.map((p, idx) => {
+              const checked = Boolean(p.sourcedByPartner);
+              const labelTitle = p.company || p.planName
+                ? `Policy ${idx + 1} (${[p.company, p.planName].filter(Boolean).join(' · ')})`
+                : `Policy ${idx + 1}`;
+              return (
+                <div
+                  key={p.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '1rem',
+                    padding: '0.7rem 1rem',
+                    borderRadius: '8px',
+                    background: checked ? 'rgba(15, 118, 110, 0.07)' : '#f8fafc',
+                    border: checked ? '1px solid rgba(15, 118, 110, 0.3)' : '1px solid #e2e8f0',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
+                      Sourced by &lsquo;{partnerName}&rsquo; — {labelTitle}
+                    </div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted, #64748b)' }}>
+                      Turn on if you sourced or sold this policy to count it in your partner book.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    onClick={() => togglePolicySourced(p.id, !checked)}
+                    style={{
+                      position: 'relative',
+                      width: '46px',
+                      height: '26px',
+                      borderRadius: '999px',
+                      border: 'none',
+                      background: checked ? 'var(--primary, #0f766e)' : '#cbd5e1',
+                      cursor: 'pointer',
+                      transition: 'background 0.2s ease',
+                      flexShrink: 0,
+                      padding: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '3px',
+                        left: checked ? '23px' : '3px',
+                        width: '20px',
+                        height: '20px',
+                        borderRadius: '50%',
+                        background: '#ffffff',
+                        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
+                        transition: 'left 0.2s ease',
+                      }}
+                    />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-primary" onClick={onClose}>

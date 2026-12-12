@@ -11,8 +11,9 @@ import BreakdownIncome from '../../../apps/web/src/components/DetailedHub/Forms/
 import BreakdownExpenses from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownExpenses';
 import BreakdownDebt from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownDebt';
 import B2BBreakdownInsurance from '../components/wizard/B2BBreakdownInsurance';
-import BreakdownSavings from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownSavings';
-import BreakdownAssets from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownAssets';
+import B2BMutualFundsTab from '../components/wizard/B2BMutualFundsTab';
+import B2BBreakdownSavings from '../components/wizard/B2BBreakdownSavings';
+import B2BBreakdownAssets from '../components/wizard/B2BBreakdownAssets';
 import BreakdownLiabilities from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownLiabilities';
 import GoalsDashboard from '../../../apps/web/src/components/DetailedHub/GoalsDashboard';
 import '../components/wizard/B2cFormStyles.css';
@@ -32,8 +33,9 @@ const DETAIL_TABS = [
   { id: 'household', title: 'Household & Lifestyle Expenses', Comp: BreakdownExpenses },
   { id: 'emis', title: 'EMIs & Debts', Comp: BreakdownDebt },
   { id: 'insurance', title: 'Insurance Premiums', Comp: B2BBreakdownInsurance },
-  { id: 'savings', title: 'Savings & Investments', Comp: BreakdownSavings },
-  { id: 'assets', title: 'Assets', Comp: BreakdownAssets },
+  { id: 'mutualFunds', title: 'Mutual Funds', Comp: B2BMutualFundsTab },
+  { id: 'savings', title: 'Savings & Investments', Comp: B2BBreakdownSavings },
+  { id: 'assets', title: 'Assets', Comp: B2BBreakdownAssets },
   { id: 'liabilities', title: 'Liabilities', Comp: BreakdownLiabilities },
   { id: 'goals', title: 'Goals', Comp: GoalsDashboard },
 ];
@@ -155,7 +157,7 @@ function WizardBody({
             </Field>
           </>
         ) : ActiveDetail ? (
-          <ActiveDetail hideTitle />
+          <ActiveDetail hideTitle onOpenMutualFunds={() => setStep(6)} />
         ) : null}
 
         {error ? <p style={{ color: 'var(--danger)' }}>{error}</p> : null}

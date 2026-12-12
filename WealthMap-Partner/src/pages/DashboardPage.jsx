@@ -6,6 +6,7 @@ import { useAuth } from '../lib/AuthContext';
 import { Loader, PageShell } from '../components/ui';
 import { UpgradeSeatsModal } from '../components/UpgradeSeatsModal';
 import { CATEGORY_LABELS, daysBadge, formatDate, formatMoney } from '../lib/format';
+import { extractPlanPolicies } from '../lib/planPolicies';
 
 export function DashboardPage() {
   const { seats, refreshMe } = useAuth();
@@ -19,8 +20,61 @@ export function DashboardPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await invokePartnerApi('crm_dashboard');
-      setData(res);
+      const [res, clientsRes] = await Promise.all([
+        invokePartnerApi('crm_dashboard'),
+        invokePartnerApi('list_clients').catch(() => []),
+      ]);
+      const clientList = Array.isArray(clientsRes) ? clientsRes : [];
+      const planResults = await Promise.all(
+        clientList.map((c) =>
+          invokePartnerApi('get_client_plan', { client_id: c.id }).catch(() => null),
+        ),
+      );
+
+      const allPlanPolicies = clientList.flatMap((c, idx) =>
+        extractPlanPolicies(c, planResults[idx]?.plan || null),
+      );
+      const partnerPolicies = allPlanPolicies.filter((p) => p.sourced_by_partner);
+      const premiumBook = partnerPolicies.reduce(
+        (sum, p) => sum + Number(p.total_premium || 0),
+        0,
+      );
+      const byCategory = { life: 0, health: 0, motor: 0, non_motor: 0 };
+      for (const p of partnerPolicies) {
+        byCategory[p.category] = (byCategory[p.category] || 0) + 1;
+      }
+
+      const renewalsAll = allPlanPolicies
+        .filter((p) => p.days_until_due !== null && p.days_until_due <= 45 && p.days_until_due >= -15)
+        .sort((a, b) => String(a.next_premium_due_date).localeCompare(String(b.next_premium_due_date)));
+      const renewals = renewalsAll.slice(0, 20).map((p) => ({
+        policy_id: p.id,
+        client_id: p.client_id,
+        client_name: p.partner_clients?.full_name || 'Client',
+        client_email: p.partner_clients?.email || '',
+        client_phone: p.partner_clients?.phone || '',
+        category: p.category,
+        insurer_name: p.insurer_name,
+        policy_no: p.policy_no,
+        plan_name: p.plan_name,
+        next_premium_due_date: p.next_premium_due_date,
+        days_until_due: p.days_until_due,
+        total_premium: p.total_premium,
+        sourced_by_partner: p.sourced_by_partner,
+      }));
+
+      setData({
+        ...(res || {}),
+        kpis: {
+          ...(res?.kpis || {}),
+          clients: clientList.length || res?.kpis?.clients || 0,
+          active_policies: partnerPolicies.length,
+          premium_book: premiumBook,
+          renewals_45d: renewalsAll.filter((r) => Number(r.days_until_due) >= 0).length,
+        },
+        by_category: byCategory,
+        renewals,
+      });
     } catch (err) {
       setError(err.message || 'Failed to load dashboard');
     } finally {
@@ -105,10 +159,10 @@ export function DashboardPage() {
           {(data?.renewals || []).length === 0 ? (
             <div className="empty-state">
               <p className="muted" style={{ margin: 0 }}>
-                No renewals in the next 45 days. Add policies to track due dates.
+                No renewals in the next 45 days. Fill Insurance Premiums in clients' Detailed Plans to track due dates.
               </p>
-              <button type="button" className="btn btn-secondary" style={{ marginTop: '1rem' }} onClick={() => navigate('/policies')}>
-                Manage policies
+              <button type="button" className="btn btn-secondary" style={{ marginTop: '1rem' }} onClick={() => navigate('/clients')}>
+                Go to Clients
               </button>
             </div>
           ) : (

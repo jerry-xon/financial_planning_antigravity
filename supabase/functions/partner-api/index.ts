@@ -21,6 +21,40 @@ const SEAT_PACK_INR = 2000;
 const SEAT_PACK_COUNT = 5;
 const SIGNUP_BONUS_SEATS = 5;
 
+function unwrapWealthTickerError(wtPayload: unknown, status: number): string {
+  const rawErr =
+    wtPayload && typeof wtPayload === 'object'
+      ? ((wtPayload as Record<string, unknown>).error ?? (wtPayload as Record<string, unknown>).message)
+      : null;
+  if (typeof rawErr === 'string') return rawErr;
+  if (rawErr && typeof rawErr === 'object' && 'message' in rawErr && typeof (rawErr as Record<string, unknown>).message === 'string') {
+    return (rawErr as Record<string, unknown>).message as string;
+  }
+  return rawErr ? JSON.stringify(rawErr) : `WealthTicker API error (${status})`;
+}
+
+async function fetchWealthTicker(pathWithQuery: string, apiKey: string) {
+  const wtRes = await fetch(`https://wealthticker.in/api/v1${pathWithQuery}`, {
+    method: 'GET',
+    headers: {
+      'X-Api-Key': apiKey,
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  const wtPayload = await wtRes.json().catch(() => null);
+  if (!wtRes.ok) {
+    return {
+      ok: false as const,
+      response: json(wtRes.status >= 400 && wtRes.status < 600 ? wtRes.status : 502, {
+        success: false,
+        error: unwrapWealthTickerError(wtPayload, wtRes.status),
+      }),
+    };
+  }
+  return { ok: true as const, payload: wtPayload };
+}
+
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -83,6 +117,176 @@ async function isMasterAdmin(userClient: ReturnType<typeof createClient>, userId
 
 function partnerLoginUrl() {
   return (Deno.env.get('PARTNER_APP_URL') || 'http://localhost:5174').replace(/\/+$/, '');
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Helper: pick the effective motor policy due date
+//   • Use OD end date as the primary.
+//   • If TP end date exists AND is earlier than OD, use TP instead.
+// ──────────────────────────────────────────────────────────────────────────────
+function motorDueDate(odEnd: string | undefined, tpEnd: string | undefined): string | null {
+  const od = odEnd || null;
+  const tp = tpEnd || null;
+  if (!od && !tp) return null;
+  if (!od) return tp;
+  if (!tp) return od;
+  return tp < od ? tp : od;
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Helper: compute days until a due date (negative = overdue)
+// ──────────────────────────────────────────────────────────────────────────────
+function daysUntil(dateStr: string | null): number | null {
+  if (!dateStr) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const due = new Date(dateStr);
+  due.setHours(0, 0, 0, 0);
+  return Math.round((due.getTime() - today.getTime()) / 86400000);
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Helper: extract a unified policy list from a client + their financial_plan.
+//   Returns normalised policy objects sourced ONLY from plan insurance data.
+//   Each object carries all fields needed for dashboard, renewals, and
+//   the policies table (including sourced_by_partner flag).
+// ──────────────────────────────────────────────────────────────────────────────
+function extractPlanPolicies(client: any, plan: any): any[] {
+  const ins = plan?.expense_categories?.insurance || {};
+  const clientRef = {
+    full_name: client.full_name,
+    email: client.email,
+    phone: client.phone,
+  };
+  const result: any[] = [];
+  const makeId = (suffix: string) => `plan_${client.id}_${suffix}`;
+
+  // ── Health ────────────────────────────────────────────────────────────────
+  const health = ins.health || {};
+  if (health.insurer || health.value || health.sumInsured || health.planName || health.policyEndDate) {
+    const dueDate = health.policyEndDate || null;
+    result.push({
+      id: makeId('health'),
+      client_id: client.id,
+      partner_clients: clientRef,
+      category: 'health',
+      plan_type: health.planType || '',
+      insurer_name: health.insurer || '',
+      policy_no: '',
+      plan_name: health.planName || '',
+      total_premium: Number(health.value || 0),
+      sum_insured: Number(health.sumInsured || 0),
+      policy_end_date: dueDate,
+      next_premium_due_date: dueDate,
+      days_until_due: daysUntil(dueDate),
+      status: 'Active',
+      sourced_by_partner: Boolean(health.sourcedByPartner),
+      source_tag: Boolean(health.sourcedByPartner) ? 'we_sold' : null,
+    });
+  }
+
+  // ── Life (per-member from plan.policies) ──────────────────────────────────
+  const lifeFallbackSourced = Boolean(ins.lifeSourcedByPartner);
+  const lifePolicies: any[] = Array.isArray(plan?.policies) ? plan.policies : [];
+  for (const lp of lifePolicies) {
+    if (!lp.isProposed) {
+      const dueDate = lp.endDate || null;
+      const lpSourced = Boolean(lp.sourcedByPartner ?? lifeFallbackSourced);
+      result.push({
+        id: makeId(`life_${lp.id}`),
+        client_id: client.id,
+        partner_clients: clientRef,
+        category: 'life',
+        plan_type: lp.planType || '',
+        insurer_name: lp.company || '',
+        policy_no: '',
+        plan_name: lp.planName || '',
+        total_premium: Number(lp.premium || 0),
+        sum_insured: Number(lp.sumAssured || 0),
+        policy_end_date: dueDate,
+        next_premium_due_date: dueDate,
+        days_until_due: daysUntil(dueDate),
+        status: 'Active',
+        insured_name: lp.insuredName || '',
+        sourced_by_partner: lpSourced,
+        source_tag: lpSourced ? 'we_sold' : null,
+      });
+    }
+  }
+
+  // ── Car ────────────────────────────────────────────────────────────────────
+  const car = ins.car || {};
+  if (car.insurer || car.value || car.odPremium || car.tpPremium || car.vehicleNo || car.odEndDate || car.tpEndDate) {
+    const dueDate = motorDueDate(car.odEndDate, car.tpEndDate);
+    result.push({
+      id: makeId('car'),
+      client_id: client.id,
+      partner_clients: clientRef,
+      category: 'motor',
+      plan_type: 'Car Insurance',
+      insurer_name: car.insurer || '',
+      policy_no: car.vehicleNo || '',
+      plan_name: '',
+      total_premium: Number(car.value || 0),
+      sum_insured: Number(car.idv || 0),
+      policy_end_date: dueDate,
+      next_premium_due_date: dueDate,
+      days_until_due: daysUntil(dueDate),
+      status: 'Active',
+      sourced_by_partner: Boolean(car.sourcedByPartner),
+      source_tag: Boolean(car.sourcedByPartner) ? 'we_sold' : null,
+    });
+  }
+
+  // ── Bike ───────────────────────────────────────────────────────────────────
+  const bike = ins.bike || {};
+  if (bike.insurer || bike.value || bike.odPremium || bike.tpPremium || bike.vehicleNo || bike.odEndDate || bike.tpEndDate) {
+    const dueDate = motorDueDate(bike.odEndDate, bike.tpEndDate);
+    result.push({
+      id: makeId('bike'),
+      client_id: client.id,
+      partner_clients: clientRef,
+      category: 'motor',
+      plan_type: 'Two-wheeler Insurance',
+      insurer_name: bike.insurer || '',
+      policy_no: bike.vehicleNo || '',
+      plan_name: '',
+      total_premium: Number(bike.value || 0),
+      sum_insured: Number(bike.idv || 0),
+      policy_end_date: dueDate,
+      next_premium_due_date: dueDate,
+      days_until_due: daysUntil(dueDate),
+      status: 'Active',
+      sourced_by_partner: Boolean(bike.sourcedByPartner),
+      source_tag: Boolean(bike.sourcedByPartner) ? 'we_sold' : null,
+    });
+  }
+
+  // ── Others (Property etc.) ─────────────────────────────────────────────────
+  const others = ins.others || {};
+  if (others.insurer || others.value || others.policyEndDate) {
+    const dueDate = others.policyEndDate || null;
+    result.push({
+      id: makeId('others'),
+      client_id: client.id,
+      partner_clients: clientRef,
+      category: 'non_motor',
+      plan_type: 'Others (Property, etc.)',
+      insurer_name: others.insurer || '',
+      policy_no: '',
+      plan_name: '',
+      total_premium: Number(others.value || 0),
+      sum_insured: 0,
+      policy_end_date: dueDate,
+      next_premium_due_date: dueDate,
+      days_until_due: daysUntil(dueDate),
+      status: 'Active',
+      sourced_by_partner: Boolean(others.sourcedByPartner),
+      source_tag: Boolean(others.sourcedByPartner) ? 'we_sold' : null,
+    });
+  }
+
+  return result;
 }
 
 serve(async (req) => {
@@ -759,26 +963,14 @@ serve(async (req) => {
         if (!partnerRes.ok) return partnerRes.response;
         const seats = await getSeatBalance(admin, user.id);
 
-        const [{ data: clients }, { data: policies }, { data: renewals }, { data: holdings }, { data: activities }] =
+        const [{ data: clients }, { data: holdings }, { data: activities }] =
           await Promise.all([
             admin
               .from('partner_clients')
-              .select('id, full_name, email, phone, status, report_sent_at, source, created_at')
+              .select('id, full_name, email, phone, status, report_sent_at, source, created_at, plan_id')
               .eq('partner_id', user.id)
               .neq('status', 'deleted')
               .order('created_at', { ascending: false }),
-            admin
-              .from('crm_policies')
-              .select('id, client_id, category, status, total_premium, next_premium_due_date, insurer_name, policy_no')
-              .eq('partner_id', user.id),
-            admin
-              .from('crm_renewals_due')
-              .select('*')
-              .eq('partner_id', user.id)
-              .lte('days_until_due', 45)
-              .gte('days_until_due', -15)
-              .order('next_premium_due_date', { ascending: true })
-              .limit(20),
             admin
               .from('crm_mf_holdings')
               .select('id, current_value, amount_invested, sip_amount, status')
@@ -793,16 +985,48 @@ serve(async (req) => {
               .limit(10),
           ]);
 
-        const policyList = policies || [];
-        const activePolicies = policyList.filter((p) => p.status === 'Active' || p.status === 'Grace Period');
-        const premiumBook = activePolicies.reduce((sum, p) => sum + Number(p.total_premium || 0), 0);
+        const clientList = clients || [];
+        const planIds = clientList.map((c: any) => c.plan_id).filter(Boolean);
+        let plansById: Record<string, any> = {};
+        if (planIds.length > 0) {
+          const { data: plans } = await admin
+            .from('financial_plans')
+            .select('id, expense_categories, policies')
+            .in('id', planIds);
+          for (const pl of plans || []) plansById[pl.id] = pl;
+        }
+
+        const allPlanPolicies = clientList.flatMap((c: any) =>
+          extractPlanPolicies(c, c.plan_id ? plansById[c.plan_id] : null),
+        );
+        const partnerPolicies = allPlanPolicies.filter((p) => p.sourced_by_partner);
+        const premiumBook = partnerPolicies.reduce((sum, p) => sum + Number(p.total_premium || 0), 0);
         const byCategory: Record<string, number> = { life: 0, health: 0, motor: 0, non_motor: 0 };
-        for (const p of activePolicies) {
+        for (const p of partnerPolicies) {
           byCategory[p.category] = (byCategory[p.category] || 0) + 1;
         }
+
+        const renewalsAll = allPlanPolicies
+          .filter((p) => p.days_until_due !== null && p.days_until_due <= 45 && p.days_until_due >= -15)
+          .sort((a, b) => String(a.next_premium_due_date).localeCompare(String(b.next_premium_due_date)));
+        const renewals = renewalsAll.slice(0, 20).map((p) => ({
+          policy_id: p.id,
+          client_id: p.client_id,
+          client_name: p.partner_clients?.full_name || 'Client',
+          client_email: p.partner_clients?.email || '',
+          client_phone: p.partner_clients?.phone || '',
+          category: p.category,
+          insurer_name: p.insurer_name,
+          policy_no: p.policy_no,
+          plan_name: p.plan_name,
+          next_premium_due_date: p.next_premium_due_date,
+          days_until_due: p.days_until_due,
+          total_premium: p.total_premium,
+          sourced_by_partner: p.sourced_by_partner,
+        }));
+
         const mfValue = (holdings || []).reduce((sum, h) => sum + Number(h.current_value || 0), 0);
         const mfSip = (holdings || []).reduce((sum, h) => sum + Number(h.sip_amount || 0), 0);
-        const clientList = clients || [];
         const reportsSent = clientList.filter((c) => c.report_sent_at).length;
 
         return json(200, {
@@ -812,15 +1036,15 @@ serve(async (req) => {
             kpis: {
               clients: clientList.length,
               reports_sent: reportsSent,
-              active_policies: activePolicies.length,
+              active_policies: partnerPolicies.length,
               premium_book: premiumBook,
-              renewals_45d: (renewals || []).filter((r) => Number(r.days_until_due) >= 0).length,
+              renewals_45d: renewalsAll.filter((r) => Number(r.days_until_due) >= 0).length,
               mf_aum: mfValue,
               mf_monthly_sip: mfSip,
               open_followups: (activities || []).length,
             },
             by_category: byCategory,
-            renewals: renewals || [],
+            renewals,
             recent_clients: clientList.slice(0, 8),
             followups: activities || [],
           },
@@ -842,14 +1066,8 @@ serve(async (req) => {
           .maybeSingle();
         if (!client) return json(404, { success: false, error: 'Client not found' });
 
-        const [{ data: policies }, { data: folios }, { data: activities }, { data: documents }] =
+        const [{ data: folios }, { data: activities }, { data: documents }] =
           await Promise.all([
-            admin
-              .from('crm_policies')
-              .select('*, crm_life_policy_details(*), crm_health_policy_details(*), crm_motor_policy_details(*), crm_non_motor_policy_details(*)')
-              .eq('partner_id', user.id)
-              .eq('client_id', clientId)
-              .order('created_at', { ascending: false }),
             admin
               .from('crm_mf_folios')
               .select('*, crm_mf_holdings(*)')
@@ -871,11 +1089,25 @@ serve(async (req) => {
               .order('created_at', { ascending: false }),
           ]);
 
+        // Fetch the client's plan to derive insurance policies
+        let planData: any = null;
+        if (client.plan_id) {
+          const { data: plan } = await admin
+            .from('financial_plans')
+            .select('id, expense_categories, policies')
+            .eq('id', client.plan_id)
+            .maybeSingle();
+          planData = plan;
+        }
+        const planPolicies = extractPlanPolicies(client, planData);
+        const planInsurance = planData?.expense_categories?.insurance || {};
+
         return json(200, {
           success: true,
           data: {
             client,
-            policies: policies || [],
+            policies: planPolicies,
+            plan_insurance: planInsurance,
             folios: folios || [],
             activities: activities || [],
             documents: documents || [],
@@ -923,33 +1155,91 @@ serve(async (req) => {
       case 'crm_list_policies': {
         const partnerRes = await assertPartner(admin, user.id);
         if (!partnerRes.ok) return partnerRes.response;
-        let q = admin
-          .from('crm_policies')
-          .select('*, partner_clients!inner(full_name, email, phone)')
+
+        let clientQuery = admin
+          .from('partner_clients')
+          .select('id, full_name, email, phone, plan_id')
           .eq('partner_id', user.id)
-          .order('next_premium_due_date', { ascending: true, nullsFirst: false });
+          .neq('status', 'deleted');
         if (body.client_id || body.clientId) {
-          q = q.eq('client_id', String(body.client_id || body.clientId));
+          clientQuery = clientQuery.eq('id', String(body.client_id || body.clientId));
         }
-        if (body.category) q = q.eq('category', String(body.category));
-        if (body.status) q = q.eq('status', String(body.status));
-        const { data, error } = await q;
-        if (error) return json(400, { success: false, error: error.message });
-        return json(200, { success: true, data: data || [] });
+        const { data: clients, error: cErr } = await clientQuery;
+        if (cErr) return json(400, { success: false, error: cErr.message });
+
+        const clientList = clients || [];
+        const planIds = clientList.map((c: any) => c.plan_id).filter(Boolean);
+        let plansById: Record<string, any> = {};
+        if (planIds.length > 0) {
+          const { data: plans, error: pErr } = await admin
+            .from('financial_plans')
+            .select('id, expense_categories, policies')
+            .in('id', planIds);
+          if (pErr) return json(400, { success: false, error: pErr.message });
+          for (const pl of plans || []) plansById[pl.id] = pl;
+        }
+
+        let result = clientList.flatMap((c: any) =>
+          extractPlanPolicies(c, c.plan_id ? plansById[c.plan_id] : null),
+        );
+        if (body.category) result = result.filter((p) => p.category === String(body.category));
+        if (body.status) result = result.filter((p) => p.status === String(body.status));
+
+        result.sort((a, b) => {
+          if (!a.next_premium_due_date && !b.next_premium_due_date) return 0;
+          if (!a.next_premium_due_date) return 1;
+          if (!b.next_premium_due_date) return -1;
+          return String(a.next_premium_due_date).localeCompare(String(b.next_premium_due_date));
+        });
+
+        return json(200, { success: true, data: result });
       }
 
       case 'crm_list_renewals': {
         const partnerRes = await assertPartner(admin, user.id);
         if (!partnerRes.ok) return partnerRes.response;
         const withinDays = Number(body.within_days ?? body.withinDays ?? 45);
-        const { data, error } = await admin
-          .from('crm_renewals_due')
-          .select('*')
+
+        const { data: clients, error: cErr } = await admin
+          .from('partner_clients')
+          .select('id, full_name, email, phone, plan_id')
           .eq('partner_id', user.id)
-          .lte('days_until_due', withinDays)
-          .order('next_premium_due_date', { ascending: true });
-        if (error) return json(400, { success: false, error: error.message });
-        return json(200, { success: true, data: data || [] });
+          .neq('status', 'deleted');
+        if (cErr) return json(400, { success: false, error: cErr.message });
+
+        const clientList = clients || [];
+        const planIds = clientList.map((c: any) => c.plan_id).filter(Boolean);
+        let plansById: Record<string, any> = {};
+        if (planIds.length > 0) {
+          const { data: plans, error: pErr } = await admin
+            .from('financial_plans')
+            .select('id, expense_categories, policies')
+            .in('id', planIds);
+          if (pErr) return json(400, { success: false, error: pErr.message });
+          for (const pl of plans || []) plansById[pl.id] = pl;
+        }
+
+        const renewals = clientList
+          .flatMap((c: any) => extractPlanPolicies(c, c.plan_id ? plansById[c.plan_id] : null))
+          .filter((p) => p.days_until_due !== null && p.days_until_due <= withinDays)
+          .sort((a, b) => String(a.next_premium_due_date).localeCompare(String(b.next_premium_due_date)))
+          .map((p) => ({
+            policy_id: p.id,
+            client_id: p.client_id,
+            client_name: p.partner_clients?.full_name || 'Client',
+            client_email: p.partner_clients?.email || '',
+            client_phone: p.partner_clients?.phone || '',
+            category: p.category,
+            insurer_name: p.insurer_name,
+            policy_no: p.policy_no,
+            plan_name: p.plan_name,
+            next_premium_due_date: p.next_premium_due_date,
+            days_until_due: p.days_until_due,
+            total_premium: p.total_premium,
+            sourced_by_partner: p.sourced_by_partner,
+          }));
+
+        return json(200, { success: true, data: renewals });
       }
 
       case 'crm_upsert_policy': {
@@ -1213,6 +1503,170 @@ let saved;
         return json(200, { success: true, data });
       }
 
+      case 'search_mf_schemes': {
+        const partnerRes = await assertPartner(admin, user.id);
+        if (!partnerRes.ok) return partnerRes.response;
+
+        const apiKey = Deno.env.get('WEALTHTICKER_API_KEY')?.trim();
+        if (!apiKey) {
+          return json(503, {
+            success: false,
+            error: 'WealthTicker API key is not configured on the server (WEALTHTICKER_API_KEY).',
+          });
+        }
+
+        const search = String(body.search ?? '').trim();
+        if (search.length < 2) {
+          return json(400, {
+            success: false,
+            error: 'Please enter at least 2 characters to search mutual fund schemes.',
+          });
+        }
+
+        const page = Math.max(1, Number(body.page) || 1);
+        const limit = Math.min(25, Math.max(1, Number(body.limit) || 12));
+
+        const params = new URLSearchParams({
+          search,
+          page: String(page),
+          limit: String(limit),
+        });
+        for (const key of ['plan', 'option', 'category', 'subCategory', 'amc'] as const) {
+          const val = typeof body[key] === 'string' ? body[key].trim() : '';
+          if (val) params.set(key, val);
+        }
+
+        const wt = await fetchWealthTicker(`/funds?${params.toString()}`, apiKey);
+        if (!wt.ok) return wt.response;
+        const wtPayload = wt.payload;
+
+        const items = Array.isArray(wtPayload?.data)
+          ? wtPayload.data
+          : Array.isArray(wtPayload?.data?.funds)
+          ? wtPayload.data.funds
+          : Array.isArray(wtPayload?.funds)
+          ? wtPayload.funds
+          : [];
+        const meta = wtPayload?.meta && typeof wtPayload.meta === 'object' ? wtPayload.meta : {};
+        return json(200, { success: true, data: { items, meta } });
+      }
+
+      case 'get_mf_scheme_metrics': {
+        const partnerRes = await assertPartner(admin, user.id);
+        if (!partnerRes.ok) return partnerRes.response;
+
+        const apiKey = Deno.env.get('WEALTHTICKER_API_KEY')?.trim();
+        if (!apiKey) {
+          return json(503, {
+            success: false,
+            error: 'WealthTicker API key is not configured on the server (WEALTHTICKER_API_KEY).',
+          });
+        }
+
+        const schemeCode = String(body.schemeCode ?? body.scheme_code ?? '').trim();
+        if (!/^\d+$/.test(schemeCode)) {
+          return json(400, { success: false, error: 'Valid numeric schemeCode is required.' });
+        }
+
+        const wt = await fetchWealthTicker(`/funds/${encodeURIComponent(schemeCode)}`, apiKey);
+        if (!wt.ok) return wt.response;
+        const fund = wt.payload?.data ?? wt.payload;
+        return json(200, { success: true, data: fund });
+      }
+
+      case 'get_mf_scheme_nav': {
+        const partnerRes = await assertPartner(admin, user.id);
+        if (!partnerRes.ok) return partnerRes.response;
+
+        const apiKey = Deno.env.get('WEALTHTICKER_API_KEY')?.trim();
+        if (!apiKey) {
+          return json(503, {
+            success: false,
+            error: 'WealthTicker API key is not configured on the server (WEALTHTICKER_API_KEY).',
+          });
+        }
+
+        const schemeCode = String(body.schemeCode ?? body.scheme_code ?? '').trim();
+        if (!/^\d+$/.test(schemeCode)) {
+          return json(400, { success: false, error: 'Valid numeric schemeCode is required.' });
+        }
+
+        const params = new URLSearchParams();
+        const from = typeof body.from === 'string' ? body.from.trim() : '';
+        const to = typeof body.to === 'string' ? body.to.trim() : '';
+        if (from) params.set('from', from);
+        if (to) params.set('to', to);
+        const qs = params.toString();
+
+        const wt = await fetchWealthTicker(
+          `/funds/${encodeURIComponent(schemeCode)}/nav${qs ? `?${qs}` : ''}`,
+          apiKey,
+        );
+        if (!wt.ok) return wt.response;
+        const points = Array.isArray(wt.payload?.data) ? wt.payload.data : [];
+        const meta = wt.payload?.meta && typeof wt.payload.meta === 'object' ? wt.payload.meta : {};
+        return json(200, { success: true, data: { points, meta } });
+      }
+
+      case 'get_mf_categories': {
+        const partnerRes = await assertPartner(admin, user.id);
+        if (!partnerRes.ok) return partnerRes.response;
+
+        const apiKey = Deno.env.get('WEALTHTICKER_API_KEY')?.trim();
+        if (!apiKey) {
+          return json(503, {
+            success: false,
+            error: 'WealthTicker API key is not configured on the server (WEALTHTICKER_API_KEY).',
+          });
+        }
+
+        const wt = await fetchWealthTicker('/categories', apiKey);
+        if (!wt.ok) return wt.response;
+        const items = Array.isArray(wt.payload?.data) ? wt.payload.data : [];
+        return json(200, { success: true, data: { items, meta: wt.payload?.meta || {} } });
+      }
+
+      case 'list_mf_amcs': {
+        const partnerRes = await assertPartner(admin, user.id);
+        if (!partnerRes.ok) return partnerRes.response;
+
+        const apiKey = Deno.env.get('WEALTHTICKER_API_KEY')?.trim();
+        if (!apiKey) {
+          return json(503, {
+            success: false,
+            error: 'WealthTicker API key is not configured on the server (WEALTHTICKER_API_KEY).',
+          });
+        }
+
+        const wt = await fetchWealthTicker('/amcs', apiKey);
+        if (!wt.ok) return wt.response;
+        const items = Array.isArray(wt.payload?.data) ? wt.payload.data : [];
+        return json(200, { success: true, data: { items, meta: wt.payload?.meta || {} } });
+      }
+
+      case 'get_mf_amc_detail': {
+        const partnerRes = await assertPartner(admin, user.id);
+        if (!partnerRes.ok) return partnerRes.response;
+
+        const apiKey = Deno.env.get('WEALTHTICKER_API_KEY')?.trim();
+        if (!apiKey) {
+          return json(503, {
+            success: false,
+            error: 'WealthTicker API key is not configured on the server (WEALTHTICKER_API_KEY).',
+          });
+        }
+
+        const slug = String(body.slug ?? '').trim();
+        if (!/^[a-z0-9-]+$/i.test(slug)) {
+          return json(400, { success: false, error: 'Valid AMC slug is required.' });
+        }
+
+        const wt = await fetchWealthTicker(`/amcs/${encodeURIComponent(slug)}`, apiKey);
+        if (!wt.ok) return wt.response;
+        const detail = wt.payload?.data ?? wt.payload;
+        return json(200, { success: true, data: detail });
+      }
+
       default:
         return json(400, {
           success: false,
@@ -1242,6 +1696,12 @@ let saved;
             'crm_upsert_mf_folio',
             'crm_add_activity',
             'crm_complete_activity',
+            'search_mf_schemes',
+            'get_mf_scheme_metrics',
+            'get_mf_scheme_nav',
+            'get_mf_categories',
+            'list_mf_amcs',
+            'get_mf_amc_detail',
           ],
         });
     }

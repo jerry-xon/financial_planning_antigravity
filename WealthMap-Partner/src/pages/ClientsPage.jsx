@@ -141,7 +141,7 @@ export function ClientsPage() {
                   <td>{c.report_sent_at ? `Sent ${formatDate(c.report_sent_at)}` : 'Not sent'}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate(`/clients/${c.id}/crm`)}>
-                      CRM
+                      Dashboard
                     </button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate(`/clients/${c.id}`)}>
                       Detailed plan

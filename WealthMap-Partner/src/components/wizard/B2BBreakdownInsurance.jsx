@@ -1,4 +1,5 @@
-import React, { useMemo, useState, useCallback, useRef } from 'react';
+import React, { useMemo, useState, useCallback, useRef, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   HeartPulse,
   Shield,
@@ -11,9 +12,23 @@ import {
   CheckCircle,
   AlertCircle,
   Loader2,
+  FolderOpen,
+  ExternalLink,
+  Copy,
+  Check,
+  X,
 } from 'lucide-react';
 import { useFinancialPlan } from '../../lib/PartnerPlanContext';
-import { invokeParsePolicy } from '../../lib/partnerApi';
+import { useAuth } from '../../lib/AuthContext';
+import { invokeParsePolicy, invokePartnerApi } from '../../lib/partnerApi';
+import {
+  getLocalHandleKey,
+  getLocalPolicyPathCache,
+  saveLocalPolicyPathCache,
+  savePolicyFileHandle,
+  deletePolicyFileHandle,
+  openLocalPolicyFile,
+} from '../../lib/localPolicyHandleStore';
 import {
   FREQUENCY_OPTIONS,
   getMemberInsuranceKey,
@@ -119,12 +134,16 @@ const TAB_CONFIG = [
 ];
 
 export default function B2BBreakdownInsurance() {
+  const { clientId } = useParams();
+  const { me } = useAuth();
+  const partnerName = me?.partner?.full_name || me?.partner?.company_name || 'Partner';
   const {
     familyMembers,
     expenseCategories,
     setExpenseCategories,
     policies,
     setPolicies,
+    getPlanPayload,
   } = useFinancialPlan();
 
   const [activeTab, setActiveTab] = useState('health');
@@ -136,6 +155,11 @@ export default function B2BBreakdownInsurance() {
   const [aiSuccessMsg, setAiSuccessMsg] = useState('');
   const [aiErrorMsg, setAiErrorMsg] = useState('');
   const fileInputRef = useRef(null);
+
+  // Local Policy File Reference State (saved path/name + browser FileSystemFileHandle)
+  const localFileFallbackRef = useRef(null);
+  const [localFileMsg, setLocalFileMsg] = useState('');
+  const [copiedPath, setCopiedPath] = useState(false);
 
   const insurance = expenseCategories.insurance || {};
   const lifeMap = insurance.life || {};
@@ -396,83 +420,340 @@ export default function B2BBreakdownInsurance() {
     }, 0);
   }, [allLifeMembers, lifeMap]);
 
+  // Hydrate localPolicyPath from localStorage cache if DB plan doesn't have it yet
+  useEffect(() => {
+    const cached = getLocalPolicyPathCache(clientId);
+    const tabsToCheck = ['health', 'car', 'bike'];
+    const missing = tabsToCheck.filter(
+      (t) => !expenseCategories.insurance?.[t]?.localPolicyPath && cached[t],
+    );
+    if (!missing.length) return;
+    setExpenseCategories((prev) => {
+      const ins = { ...(prev.insurance || {}) };
+      for (const t of missing) {
+        ins[t] = { ...(ins[t] || {}), localPolicyPath: cached[t] };
+      }
+      return { ...prev, insurance: ins };
+    });
+  }, [clientId, expenseCategories.insurance, setExpenseCategories]);
+
+  const persistLocalPolicyPath = useCallback((tabKey, newPath, autoSaveToServer = false) => {
+    saveLocalPolicyPathCache(clientId, tabKey, newPath);
+    const nextExpenseCategories = {
+      ...expenseCategories,
+      insurance: {
+        ...expenseCategories.insurance,
+        [tabKey]: {
+          ...expenseCategories.insurance?.[tabKey],
+          localPolicyPath: newPath,
+        },
+      },
+    };
+    setExpenseCategories(nextExpenseCategories);
+    if (autoSaveToServer && clientId && typeof getPlanPayload === 'function') {
+      const payload = {
+        ...getPlanPayload(),
+        expenseCategories: nextExpenseCategories,
+      };
+      invokePartnerApi('update_client', { client_id: clientId, plan: payload }).catch(() => {});
+    }
+  }, [clientId, expenseCategories, getPlanPayload, setExpenseCategories]);
+
+  const handleChooseLocalFile = useCallback(async (tabKey) => {
+    setLocalFileMsg('');
+    if (typeof window !== 'undefined' && typeof window.showOpenFilePicker === 'function') {
+      try {
+        const [handle] = await window.showOpenFilePicker({
+          multiple: false,
+          types: [
+            {
+              description: 'Policy Documents (PDF or Image)',
+              accept: {
+                'application/pdf': ['.pdf'],
+                'image/*': ['.png', '.jpg', '.jpeg', '.webp'],
+              },
+            },
+          ],
+        });
+        const file = await handle.getFile();
+        await savePolicyFileHandle(getLocalHandleKey(clientId, tabKey), handle).catch(() => {});
+        const pickedPath = file.path || file.name;
+        persistLocalPolicyPath(tabKey, pickedPath, true);
+        setLocalFileMsg('File linked and saved. You can reopen it anytime from here or from the Client CRM page.');
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        // Fall back to standard file input if showOpenFilePicker fails
+      }
+    }
+    localFileFallbackRef.current?.click();
+  }, [clientId, persistLocalPolicyPath]);
+
+  const handleFallbackLocalFileChange = useCallback((e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const pickedPath = file.path || file.name;
+    persistLocalPolicyPath(activeTab, pickedPath, true);
+    setLocalFileMsg('File name saved. Paste the full folder path if you want the exact directory stored.');
+  }, [activeTab, persistLocalPolicyPath]);
+
+  const handleOpenLocalFile = useCallback(async (tabKey) => {
+    setLocalFileMsg('');
+    const savedPath = insurance[tabKey]?.localPolicyPath || getLocalPolicyPathCache(clientId)[tabKey] || '';
+    const { opened, copied } = await openLocalPolicyFile(clientId, tabKey, savedPath);
+    if (opened) return;
+    if (copied) {
+      setLocalFileMsg('Direct local opening requires re-selecting via Choose File in this browser. Path copied to clipboard.');
+    } else {
+      setLocalFileMsg('Please click Choose File to link the file in this browser session.');
+    }
+  }, [clientId, insurance]);
+
+  const handleCopyLocalPath = useCallback(async (pathToCopy) => {
+    if (!pathToCopy) return;
+    try {
+      await navigator.clipboard?.writeText(pathToCopy);
+      setCopiedPath(true);
+      setTimeout(() => setCopiedPath(false), 2000);
+    } catch {
+      // Ignore clipboard errors
+    }
+  }, []);
+
+  const handleClearLocalFile = useCallback((tabKey) => {
+    persistLocalPolicyPath(tabKey, '', true);
+    deletePolicyFileHandle(getLocalHandleKey(clientId, tabKey)).catch(() => {});
+    setLocalFileMsg('');
+  }, [clientId, persistLocalPolicyPath]);
+
   // Component for AI Policy Extraction Banner
-  const renderAiUploadBanner = (label = 'Upload Policy (PDF / Image)') => (
+  const renderAiUploadBanner = (label = 'Upload Policy (PDF / Image)') => {
+    const savedLocalPath = insurance[activeTab]?.localPolicyPath || getLocalPolicyPathCache(clientId)[activeTab] || '';
+    return (
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.75rem',
+          padding: '0.85rem 1rem',
+          borderRadius: '8px',
+          background: 'linear-gradient(135deg, rgba(15, 118, 110, 0.08) 0%, rgba(14, 165, 233, 0.08) 100%)',
+          border: '1px solid rgba(15, 118, 110, 0.2)',
+          marginBottom: '1rem',
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            <Sparkles size={18} style={{ color: 'var(--primary, #0f766e)' }} />
+            <div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
+                Auto-fill with AI Document Scanner
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted, #64748b)' }}>
+                Upload your policy PDF or scan photo to automatically extract and populate these fields.
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <input
+              type="file"
+              ref={fileInputRef}
+              style={{ display: 'none' }}
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+              onChange={handlePolicyFileUpload}
+            />
+            <button
+              type="button"
+              disabled // always disabled
+              onClick={() => fileInputRef.current?.click()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.5rem 0.9rem',
+                borderRadius: '6px',
+                border: 'none',
+                background: 'var(--primary, #0f766e)',
+                color: '#ffffff',
+                fontWeight: 600,
+                fontSize: '0.84rem',
+                cursor: 'not-allowed',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <Upload size={16} />
+              <span>{label}</span>
+            </button>
+            <span className="coming-soon" style={{ marginLeft: '0.5rem', color: '#6b7280', fontSize: '0.78rem' }}>
+              Coming Soon
+            </span>
+          </div>
+        </div>
+
+        {/* Local Policy File Reference (stored as path/reference only, never uploaded) */}
+        <div
+          style={{
+            borderTop: '1px dashed rgba(15, 118, 110, 0.25)',
+            paddingTop: '0.75rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#0f172a' }}>
+                Local Policy File Reference
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>
+                Save only the file reference/path on your computer (Windows or macOS) — the document is never uploaded to our servers.
+              </div>
+            </div>
+            <input
+              type="file"
+              ref={localFileFallbackRef}
+              style={{ display: 'none' }}
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+              onChange={handleFallbackLocalFileChange}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => handleChooseLocalFile(activeTab)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              <FolderOpen size={15} />
+              <span>Choose File</span>
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+            <input
+              type="text"
+              className="conversational-input"
+              style={{ flex: '1 1 260px', fontSize: '0.84rem', padding: '0.45rem 0.65rem' }}
+              value={savedLocalPath}
+              onChange={(e) => persistLocalPolicyPath(activeTab, e.target.value, false)}
+              onBlur={(e) => persistLocalPolicyPath(activeTab, e.target.value, true)}
+              placeholder="Choose a file or paste full local path (e.g. C:\\Policies\\policy.pdf or /Users/name/Policies/policy.pdf)"
+            />
+            {savedLocalPath && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleOpenLocalFile(activeTab)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  title="Open policy file from your computer"
+                >
+                  <ExternalLink size={14} />
+                  <span>Open File</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleCopyLocalPath(savedLocalPath)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  title="Copy path"
+                >
+                  {copiedPath ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{copiedPath ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => handleClearLocalFile(activeTab)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#dc2626' }}
+                  title="Remove file reference"
+                >
+                  <X size={14} />
+                  <span>Clear</span>
+                </button>
+              </>
+            )}
+          </div>
+
+          {localFileMsg && (
+            <div style={{ fontSize: '0.76rem', color: '#0f766e', fontWeight: 500 }}>
+              {localFileMsg}
+            </div>
+          )}
+        </div>
+
+        {aiSuccessMsg && (
+          <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#16a34a', fontSize: '0.82rem', fontWeight: 600, marginTop: '0.25rem' }}>
+            <CheckCircle size={15} />
+            <span>{aiSuccessMsg}</span>
+          </div>
+        )}
+
+        {aiErrorMsg && (
+          <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#dc2626', fontSize: '0.82rem', fontWeight: 500, marginTop: '0.25rem' }}>
+            <AlertCircle size={15} />
+            <span>{aiErrorMsg}</span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderSourcedByPartnerToggle = (checked, onToggle) => (
     <div
       style={{
         display: 'flex',
-        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: '0.75rem',
-        padding: '0.85rem 1rem',
+        gap: '1rem',
+        padding: '0.7rem 1rem',
         borderRadius: '8px',
-        background: 'linear-gradient(135deg, rgba(15, 118, 110, 0.08) 0%, rgba(14, 165, 233, 0.08) 100%)',
-        border: '1px solid rgba(15, 118, 110, 0.2)',
-        marginBottom: '1rem',
+        background: checked ? 'rgba(15, 118, 110, 0.07)' : '#f8fafc',
+        border: checked ? '1px solid rgba(15, 118, 110, 0.3)' : '1px solid #e2e8f0',
+        marginBottom: '0.25rem',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-        <Sparkles size={18} style={{ color: 'var(--primary, #0f766e)' }} />
-        <div>
-          <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
-            Auto-fill with AI Document Scanner
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted, #64748b)' }}>
-            Upload your policy PDF or scan photo to automatically extract and populate these fields.
-          </div>
+      <div>
+        <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
+          Sourced by &lsquo;{partnerName}&rsquo;
+        </div>
+        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted, #64748b)' }}>
+          Turn on if you sourced or sold this policy to count it in your partner book.
         </div>
       </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <input
-          type="file"
-          ref={fileInputRef}
-          style={{ display: 'none' }}
-          accept="application/pdf,image/png,image/jpeg,image/webp"
-          onChange={handlePolicyFileUpload}
-        />
-        <button
-          type="button"
-          disabled // always disabled
-          onClick={() => fileInputRef.current?.click()}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={Boolean(checked)}
+        onClick={() => onToggle(!checked)}
+        style={{
+          position: 'relative',
+          width: '46px',
+          height: '26px',
+          borderRadius: '999px',
+          border: 'none',
+          background: checked ? 'var(--primary, #0f766e)' : '#cbd5e1',
+          cursor: 'pointer',
+          transition: 'background 0.2s ease',
+          flexShrink: 0,
+          padding: 0,
+        }}
+      >
+        <span
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            padding: '0.5rem 0.9rem',
-            borderRadius: '6px',
-            border: 'none',
-            background: 'var(--primary, #0f766e)',
-            color: '#ffffff',
-            fontWeight: 600,
-            fontSize: '0.84rem',
-            cursor: 'not-allowed',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-            transition: 'all 0.15s ease',
+            position: 'absolute',
+            top: '3px',
+            left: checked ? '23px' : '3px',
+            width: '20px',
+            height: '20px',
+            borderRadius: '50%',
+            background: '#ffffff',
+            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
+            transition: 'left 0.2s ease',
           }}
-        >
-          <Upload size={16} />
-          <span>{label}</span>
-        </button>
-        <span className="coming-soon" style={{ marginLeft: '0.5rem', color: '#6b7280', fontSize: '0.78rem' }}>
-          Coming Soon
-        </span>
-      </div>
-
-      {aiSuccessMsg && (
-        <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#16a34a', fontSize: '0.82rem', fontWeight: 600, marginTop: '0.25rem' }}>
-          <CheckCircle size={15} />
-          <span>{aiSuccessMsg}</span>
-        </div>
-      )}
-
-      {aiErrorMsg && (
-        <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#dc2626', fontSize: '0.82rem', fontWeight: 500, marginTop: '0.25rem' }}>
-          <AlertCircle size={15} />
-          <span>{aiErrorMsg}</span>
-        </div>
-      )}
+        />
+      </button>
     </div>
   );
 
@@ -485,6 +766,10 @@ export default function B2BBreakdownInsurance() {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
         {renderAiUploadBanner('Upload Health Policy (PDF/Image)')}
+        {renderSourcedByPartnerToggle(
+          Boolean(healthData.sourcedByPartner),
+          (val) => handleInsuranceFieldChange('health', 'sourcedByPartner', val),
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
           {/* Premium Amount */}
@@ -675,6 +960,10 @@ export default function B2BBreakdownInsurance() {
         </h3>
 
         {renderAiUploadBanner(key === 'car' ? 'Upload Car Policy (PDF/Image)' : 'Upload Two-Wheeler Policy (PDF/Image)')}
+        {renderSourcedByPartnerToggle(
+          Boolean(data.sourcedByPartner),
+          (val) => updateMotorInsurance(key, { sourcedByPartner: val }),
+        )}
 
         {/* Premium Breakdown & Auto-Calculations Section */}
         <div
@@ -1171,13 +1460,29 @@ export default function B2BBreakdownInsurance() {
   );
 
   const renderSimpleInsuranceTab = (key, title) => (
-    <div style={{ maxWidth: '480px' }}>
-      <h3 style={{ fontSize: '1.05rem', color: '#111', marginBottom: '1.25rem', marginTop: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <h3 style={{ fontSize: '1.05rem', color: '#111', margin: 0 }}>
         {title}
       </h3>
-      <div style={{ display: 'grid', gap: '1rem' }}>
+      {renderSourcedByPartnerToggle(
+        Boolean(insurance[key]?.sourcedByPartner),
+        (val) => handleInsuranceFieldChange(key, 'sourcedByPartner', val),
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+        <div>
+          <label style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.4rem', display: 'block', color: 'var(--text-main)' }}>
+            Insurer (Company name)
+          </label>
+          <input
+            type="text"
+            className="conversational-input"
+            placeholder="e.g. HDFC ERGO, ICICI Lombard"
+            value={insurance[key]?.insurer || ''}
+            onChange={(e) => handleInsuranceFieldChange(key, 'insurer', e.target.value)}
+          />
+        </div>
         <CurrencyField
-          label="Premium amount"
+          label="Total Premium amount"
           value={insurance[key]?.value}
           onChange={(v) => handleInsuranceFieldChange(key, 'value', v)}
         />
@@ -1185,6 +1490,17 @@ export default function B2BBreakdownInsurance() {
           value={insurance[key]?.frequency}
           onChange={(v) => handleInsuranceFieldChange(key, 'frequency', v)}
         />
+        <div>
+          <label style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.4rem', display: 'block', color: 'var(--text-main)' }}>
+            Policy due date
+          </label>
+          <input
+            type="date"
+            className="conversational-input"
+            value={insurance[key]?.policyEndDate || ''}
+            onChange={(e) => handleInsuranceFieldChange(key, 'policyEndDate', e.target.value)}
+          />
+        </div>
       </div>
     </div>
   );
@@ -1264,6 +1580,7 @@ export default function B2BBreakdownInsurance() {
           targetMember={modalTargetMember}
           policies={policies}
           setPolicies={setPolicies}
+          partnerName={partnerName}
         />
       )}
     </div>
