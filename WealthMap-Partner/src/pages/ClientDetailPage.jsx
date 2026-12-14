@@ -444,10 +444,32 @@ export function ClientDetailPage() {
   const hasBike = Boolean(bikeIns.insurer || bikeIns.value || bikeIns.odPremium || bikeIns.tpPremium || bikeIns.vehicleNo || bikeIns.odEndDate || bikeIns.tpEndDate);
   const hasOthers = Boolean(othersIns.insurer || othersIns.value || othersIns.policyEndDate);
 
-  // ── MF summary ─────────────────────────────────────────────────────────────
-  const allHoldings = folios.flatMap((f) => f.crm_mf_holdings || []);
-  const mfTotalInvested = allHoldings.reduce((s, h) => s + Number(h.amount_invested || 0), 0);
-  const mfTotalCurrent = allHoldings.reduce((s, h) => s + Number(h.current_value || 0), 0);
+  // ── MF & Stocks summary (from Detailed Plan, fallback to legacy CRM folios) ──
+  const legacyHoldings = folios.flatMap((f) => f.crm_mf_holdings || []);
+  const planMfRows = Array.isArray(data.plan_mutual_funds) ? data.plan_mutual_funds : [];
+  const mfRows =
+    planMfRows.length > 0
+      ? planMfRows
+      : legacyHoldings.map((h) => ({
+          schemeName: h.scheme_name,
+          type: Number(h.sip_amount) > 0 ? 'SIP' : 'Lumpsum',
+          sipAmount: Number(h.sip_amount) || null,
+          investmentAmount: Number(h.amount_invested) || null,
+          units: h.units ?? null,
+          latestNav: h.nav ?? null,
+          navDate: null,
+          currentValue: Number(h.current_value || 0),
+        }));
+
+  const mfTotalSip = mfRows.reduce((s, r) => s + Number(r.sipAmount || 0), 0);
+  const mfTotalLumpInvested = mfRows.reduce((s, r) => s + Number(r.investmentAmount || 0), 0);
+  const mfTotalCurrent = mfRows.reduce((s, r) => s + Number(r.currentValue || 0), 0);
+
+  const stockRows = Array.isArray(data.plan_stocks) ? data.plan_stocks : [];
+  const stockTotalInvested = stockRows.reduce((s, r) => s + Number(r.investedValue || 0), 0);
+  const stockTotalCurrent = stockRows.reduce((s, r) => s + Number(r.currentValue || 0), 0);
+  const stockTotalGain =
+    stockTotalInvested > 0 ? stockTotalCurrent - stockTotalInvested : null;
 
   return (
     <PageShell
@@ -642,7 +664,7 @@ export function ClientDetailPage() {
         <div className="panel-head">
           <h2>Mutual Funds</h2>
         </div>
-        {allHoldings.length === 0 ? (
+        {mfRows.length === 0 ? (
           <p className="muted" style={{ padding: '0.85rem 1.1rem' }}>No MF holdings yet.</p>
         ) : (
           <div className="panel-body" style={{ overflowX: 'auto' }}>
@@ -650,22 +672,145 @@ export function ClientDetailPage() {
               <thead>
                 <tr>
                   <th>Scheme Name</th>
-                  <th>Invested</th>
+                  <th>Type</th>
+                  <th>SIP / mo</th>
+                  <th>Lumpsum Invested</th>
+                  <th>Units</th>
+                  <th>NAV</th>
                   <th>Current Value</th>
                 </tr>
               </thead>
               <tbody>
-                {allHoldings.map((h) => (
-                  <tr key={h.id}>
-                    <td style={{ fontWeight: 600 }}>{h.scheme_name}</td>
-                    <td>{formatMoney(h.amount_invested)}</td>
-                    <td>{formatMoney(h.current_value)}</td>
+                {mfRows.map((h, idx) => (
+                  <tr key={`${h.schemeCode || h.schemeName}-${h.type}-${idx}`}>
+                    <td style={{ fontWeight: 600 }}>{h.schemeName}</td>
+                    <td>
+                      <span
+                        style={{
+                          fontSize: '0.74rem',
+                          fontWeight: 700,
+                          padding: '0.15rem 0.5rem',
+                          borderRadius: '999px',
+                          background: h.type === 'SIP' ? '#eef2ff' : '#f0fdf4',
+                          color: h.type === 'SIP' ? 'var(--primary)' : '#15803d',
+                        }}
+                      >
+                        {h.type}
+                      </span>
+                    </td>
+                    <td>{h.type === 'SIP' && h.sipAmount > 0 ? `${formatMoney(h.sipAmount)}/mo` : '—'}</td>
+                    <td>{h.type === 'Lumpsum' && h.investmentAmount > 0 ? formatMoney(h.investmentAmount) : '—'}</td>
+                    <td>{h.units != null && Number(h.units) > 0 ? Number(h.units).toFixed(3) : '—'}</td>
+                    <td>
+                      {h.latestNav != null ? `₹${Number(h.latestNav).toFixed(4)}` : '—'}
+                      {h.navDate ? (
+                        <div className="muted" style={{ fontSize: '0.7rem' }}>{h.navDate}</div>
+                      ) : null}
+                    </td>
+                    <td style={{ fontWeight: 600 }}>{formatMoney(h.currentValue)}</td>
                   </tr>
                 ))}
                 <tr style={{ fontWeight: 700, borderTop: '2px solid var(--border, #e2e8f0)' }}>
                   <td>Total</td>
-                  <td>{formatMoney(mfTotalInvested)}</td>
+                  <td />
+                  <td>{mfTotalSip > 0 ? `${formatMoney(mfTotalSip)}/mo` : '—'}</td>
+                  <td>{mfTotalLumpInvested > 0 ? formatMoney(mfTotalLumpInvested) : '—'}</td>
+                  <td />
+                  <td />
                   <td>{formatMoney(mfTotalCurrent)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ── Stocks / ETFs ─────────────────────────────────────────────────── */}
+      <div className="panel" style={{ width: '100%', marginTop: '1.25rem' }}>
+        <div className="panel-head">
+          <h2>Stocks / ETFs</h2>
+        </div>
+        {stockRows.length === 0 ? (
+          <p className="muted" style={{ padding: '0.85rem 1.1rem' }}>No Stocks / ETF holdings yet.</p>
+        ) : (
+          <div className="panel-body" style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Script Name</th>
+                  <th>No. of Shares</th>
+                  <th>Buy Price</th>
+                  <th>Current Price</th>
+                  <th>Current Value</th>
+                  <th>Gain / Loss</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stockRows.map((st, idx) => {
+                  const hasGain = st.gainLoss != null;
+                  const gainPos = Number(st.gainLoss) >= 0;
+                  const gainPct =
+                    hasGain && st.investedValue > 0
+                      ? (Number(st.gainLoss) / Number(st.investedValue)) * 100
+                      : null;
+                  return (
+                    <tr key={`${st.tickerId || st.companyName}-${idx}`}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{st.companyName}</div>
+                        {(st.tickerId || st.exchange) && (
+                          <div className="muted" style={{ fontSize: '0.72rem' }}>
+                            {[st.tickerId, st.exchange].filter(Boolean).join(' • ')}
+                          </div>
+                        )}
+                      </td>
+                      <td>{st.quantity > 0 ? st.quantity : '—'}</td>
+                      <td>{st.buyPrice != null ? `₹${Number(st.buyPrice).toLocaleString('en-IN')}` : '—'}</td>
+                      <td>{st.currentPrice != null ? `₹${Number(st.currentPrice).toLocaleString('en-IN')}` : '—'}</td>
+                      <td style={{ fontWeight: 600 }}>{formatMoney(st.currentValue)}</td>
+                      <td
+                        style={{
+                          fontWeight: 700,
+                          color: !hasGain ? 'inherit' : gainPos ? '#15803d' : '#b91c1c',
+                        }}
+                      >
+                        {hasGain ? (
+                          <>
+                            {gainPos ? '+' : ''}
+                            {formatMoney(st.gainLoss)}
+                            {gainPct != null && ` (${gainPos ? '+' : ''}${gainPct.toFixed(1)}%)`}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                <tr style={{ fontWeight: 700, borderTop: '2px solid var(--border, #e2e8f0)' }}>
+                  <td>Total</td>
+                  <td />
+                  <td>{stockTotalInvested > 0 ? `Inv: ${formatMoney(stockTotalInvested)}` : ''}</td>
+                  <td />
+                  <td>{formatMoney(stockTotalCurrent)}</td>
+                  <td
+                    style={{
+                      color:
+                        stockTotalGain == null
+                          ? 'inherit'
+                          : stockTotalGain >= 0
+                          ? '#15803d'
+                          : '#b91c1c',
+                    }}
+                  >
+                    {stockTotalGain != null ? (
+                      <>
+                        {stockTotalGain >= 0 ? '+' : ''}
+                        {formatMoney(stockTotalGain)}
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                 </tr>
               </tbody>
             </table>

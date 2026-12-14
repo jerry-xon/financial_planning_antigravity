@@ -694,8 +694,6 @@ export function getMemberDetailForProjection(income = {}, memberKey = 'self', em
 
     if (!hasIncomeDetailEntered(detail, employmentType)) {
         detail = prefillDetailFromSummaryAmount(detail, summaryAmount, employmentType);
-    } else if (!hasIncomeBreakdown(detail, employmentType) && summaryAmount) {
-        detail = syncSummaryAmountToDetailPrimary(detail, summaryAmount, employmentType);
     }
 
     const passive = income[`${prefix}Passive`];

@@ -14,6 +14,11 @@ const navDayCache = new Map();
 
 const toStored = (v) => (v == null ? '' : String(v));
 
+const sanitizeDecimal = (val) =>
+  String(val ?? '')
+    .replace(/[^0-9.]/g, '')
+    .replace(/(\..*)\./g, '$1');
+
 const formatInr = (val) => {
   const num = Number(val);
   if (!num || Number.isNaN(num)) return '₹0';
@@ -805,14 +810,13 @@ const B2BMutualFundsTab = () => {
                         No. of Units
                       </label>
                       <input
-                        type="number"
-                        step="any"
-                        min="0"
+                        type="text"
+                        inputMode="decimal"
                         className="conversational-input"
                         placeholder="0.000"
                         value={sip.units ?? ''}
                         onChange={(e) => {
-                          const units = e.target.value;
+                          const units = sanitizeDecimal(e.target.value);
                           const nav = parseFloat(sip.latestNav);
                           const numUnits = parseFloat(units);
                           const nextVal =
@@ -1090,14 +1094,13 @@ const B2BMutualFundsTab = () => {
                         No. of Units
                       </label>
                       <input
-                        type="number"
-                        step="any"
-                        min="0"
+                        type="text"
+                        inputMode="decimal"
                         className="conversational-input"
                         placeholder="0.000"
                         value={item.units ?? ''}
                         onChange={(e) => {
-                          const units = e.target.value;
+                          const units = sanitizeDecimal(e.target.value);
                           const nav = parseFloat(item.latestNav);
                           const numUnits = parseFloat(units);
                           const nextVal =

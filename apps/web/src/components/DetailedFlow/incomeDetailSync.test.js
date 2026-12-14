@@ -291,12 +291,23 @@ describe('incomeDetailSync', () => {
         expect(detail.passiveIncome).toBe('5000');
     });
 
-    it('getMemberDetailForProjection resyncs summary anchor over stale partial detail', () => {
+    it('getMemberDetailForProjection prefers updated detail over stale summary anchor', () => {
         const income = {
             summarySelfInHand: '80000',
-            selfDetail: { inHandSalary: '8', otherIncome: [{ amount: '' }] },
+            selfDetail: { inHandSalary: '120000', otherIncome: [{ amount: '' }] },
             summarySpouseInHand: '60000',
-            spouseDetail: { inHandSalary: '6', otherIncome: [{ amount: '' }] },
+            spouseDetail: { inHandSalary: '90000', otherIncome: [{ amount: '' }] },
+        };
+        expect(getMemberDetailForProjection(income, 'self', 'Private Sector').inHandSalary).toBe('120000');
+        expect(getMemberDetailForProjection(income, 'spouse', 'Private Sector').inHandSalary).toBe('90000');
+    });
+
+    it('getMemberDetailForProjection prefills from summary anchor when detail is empty', () => {
+        const income = {
+            summarySelfInHand: '80000',
+            selfDetail: { inHandSalary: '', otherIncome: [{ amount: '' }] },
+            summarySpouseInHand: '60000',
+            spouseDetail: { inHandSalary: '', otherIncome: [{ amount: '' }] },
         };
         expect(getMemberDetailForProjection(income, 'self', 'Private Sector').inHandSalary).toBe('80000');
         expect(getMemberDetailForProjection(income, 'spouse', 'Private Sector').inHandSalary).toBe('60000');

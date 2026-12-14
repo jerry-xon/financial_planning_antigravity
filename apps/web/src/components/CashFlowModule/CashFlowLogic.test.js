@@ -178,14 +178,18 @@ describe('CashFlowLogic', () => {
         expect(results.categorySums.insurance).toBe(1000);
     });
 
-    it('uses summary anchors when detail fields have stale partial digits', () => {
-        const familyMembers = [{ relation: 'Self', occupation: 'Salaried' }];
+    it('uses updated detailed income over stale summary anchors for self and spouse', () => {
+        const familyMembers = [
+            { relation: 'Self', occupation: 'Salaried' },
+            { relation: 'Spouse', occupation: 'Salaried', isSpouseWorking: true },
+        ];
         const income = {
-            self: '80000',
+            self: '120000',
+            spouse: '90000',
             summarySelfInHand: '80000',
-            selfDetail: { inHandSalary: '8', otherIncome: [{ amount: '' }] },
+            selfDetail: { inHandSalary: '120000', otherIncome: [{ amount: '' }] },
             summarySpouseInHand: '60000',
-            spouseDetail: { inHandSalary: '6', otherIncome: [{ amount: '' }] },
+            spouseDetail: { inHandSalary: '90000', otherIncome: [{ amount: '' }] },
         };
         const expenseCategories = {
             household: {},
@@ -196,6 +200,6 @@ describe('CashFlowLogic', () => {
 
         const results = calculateCashFlow(income, expenseCategories, familyMembers, true);
 
-        expect(results.totalIncome).toBe(140000);
+        expect(results.totalIncome).toBe(210000);
     });
 });

@@ -10,6 +10,8 @@ import {
     isPensionerEmployment,
     isGovernmentSector,
     prefillDetailFromSummaryAmount,
+    syncSummaryAmountToDetailPrimary,
+    hasIncomeBreakdown,
     applyDetailSyncToIncome,
     reconcileMemberIncome,
     getMemberDetailMonthlyTotal,
@@ -449,27 +451,24 @@ const DetailedMoneyInOut = () => {
 
     const saveRecapEdits = () => {
         syncAndSetIncome(prev => {
-            const selfD = prefillDetailFromSummaryAmount(
-                { ...createEmptyIncomeDetail(), ...prev.selfDetail },
-                recapSelf,
-                selfEmploymentType,
-            );
+            const syncRecapMember = (detail, amount, employmentType) => {
+                const base = { ...createEmptyIncomeDetail(), ...detail };
+                return hasIncomeBreakdown(base, employmentType)
+                    ? prefillDetailFromSummaryAmount(base, amount, employmentType)
+                    : syncSummaryAmountToDetailPrimary(base, amount, employmentType);
+            };
+
             let next = {
                 ...prev,
                 summarySelfInHand: recapSelf,
-                selfDetail: selfD,
+                selfDetail: syncRecapMember(prev.selfDetail, recapSelf, selfEmploymentType),
             };
 
             if (includeSpouse) {
-                const spouseD = prefillDetailFromSummaryAmount(
-                    { ...createEmptyIncomeDetail(), ...prev.spouseDetail },
-                    recapSpouse,
-                    spouseEmploymentType,
-                );
                 next = {
                     ...next,
                     summarySpouseInHand: recapSpouse,
-                    spouseDetail: spouseD,
+                    spouseDetail: syncRecapMember(prev.spouseDetail, recapSpouse, spouseEmploymentType),
                 };
             }
             return next;

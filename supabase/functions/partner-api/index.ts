@@ -21,6 +21,67 @@ const SEAT_PACK_INR = 2000;
 const SEAT_PACK_COUNT = 5;
 const SIGNUP_BONUS_SEATS = 5;
 
+function computePlanMfNavValue(item: any): number {
+  const u = parseFloat(item?.units);
+  const n = parseFloat(item?.latestNav);
+  if (Number.isFinite(u) && u > 0 && Number.isFinite(n) && n > 0) return Math.round(u * n);
+  const m = parseFloat(item?.currentValue);
+  return Number.isFinite(m) && m > 0 ? Math.round(m) : 0;
+}
+
+function extractPlanMutualFunds(planData: any): any[] {
+  if (!planData) return [];
+  const mfInvestments = planData?.asset_categories?.investments || {};
+  const mfConfig = mfInvestments.mutualFundsConfig || {};
+  const mfVisible =
+    mfConfig.investsInMutualFunds !== false || mfConfig.approvedByClient === true;
+  if (!mfVisible) return [];
+
+  const rows: any[] = [];
+  const rawSip = planData?.expense_categories?.savings?.sip;
+  const sipItems = Array.isArray(rawSip)
+    ? rawSip
+    : rawSip && typeof rawSip === 'object'
+    ? [rawSip]
+    : rawSip !== null && rawSip !== undefined && String(rawSip).trim() !== ''
+    ? [{ schemeName: 'Mutual Fund SIP', amount: rawSip }]
+    : [];
+
+  for (const s of sipItems) {
+    if (!s || typeof s !== 'object') continue;
+    rows.push({
+      schemeCode: s.schemeCode ?? null,
+      schemeName: s.schemeName || 'Mutual Fund SIP',
+      type: 'SIP',
+      sipAmount: Number(s.amount) || 0,
+      investmentAmount: null,
+      units: s.units !== '' && s.units != null ? Number(s.units) : null,
+      latestNav: s.latestNav != null ? Number(s.latestNav) : null,
+      navDate: s.navDate || null,
+      currentValue: computePlanMfNavValue(s),
+    });
+  }
+
+  const lumpItems = Array.isArray(mfInvestments?.mutualFundsBreakdown?.lumpsum)
+    ? mfInvestments.mutualFundsBreakdown.lumpsum
+    : [];
+  for (const l of lumpItems) {
+    if (!l || typeof l !== 'object') continue;
+    rows.push({
+      schemeCode: l.schemeCode ?? null,
+      schemeName: l.schemeName || 'Mutual Fund Lumpsum',
+      type: 'Lumpsum',
+      sipAmount: null,
+      investmentAmount: Number(l.investmentAmount) || 0,
+      units: l.units !== '' && l.units != null ? Number(l.units) : null,
+      latestNav: l.latestNav != null ? Number(l.latestNav) : null,
+      navDate: l.navDate || null,
+      currentValue: computePlanMfNavValue(l),
+    });
+  }
+  return rows;
+}
+
 function unwrapWealthTickerError(wtPayload: unknown, status: number): string {
   const rawErr =
     wtPayload && typeof wtPayload === 'object'
@@ -991,7 +1052,7 @@ serve(async (req) => {
         if (planIds.length > 0) {
           const { data: plans } = await admin
             .from('financial_plans')
-            .select('id, expense_categories, policies')
+            .select('id, expense_categories, asset_categories, policies')
             .in('id', planIds);
           for (const pl of plans || []) plansById[pl.id] = pl;
         }
@@ -1025,8 +1086,19 @@ serve(async (req) => {
           sourced_by_partner: p.sourced_by_partner,
         }));
 
-        const mfValue = (holdings || []).reduce((sum, h) => sum + Number(h.current_value || 0), 0);
-        const mfSip = (holdings || []).reduce((sum, h) => sum + Number(h.sip_amount || 0), 0);
+        const allPlanMfRows = clientList.flatMap((c: any) =>
+          extractPlanMutualFunds(c.plan_id ? plansById[c.plan_id] : null),
+        );
+        const legacyMfValue = (holdings || []).reduce((sum, h) => sum + Number(h.current_value || 0), 0);
+        const legacyMfSip = (holdings || []).reduce((sum, h) => sum + Number(h.sip_amount || 0), 0);
+        const mfValue =
+          allPlanMfRows.length > 0
+            ? allPlanMfRows.reduce((sum, r) => sum + Number(r.currentValue || 0), 0)
+            : legacyMfValue;
+        const mfSip =
+          allPlanMfRows.length > 0
+            ? allPlanMfRows.reduce((sum, r) => sum + Number(r.sipAmount || 0), 0)
+            : legacyMfSip;
         const reportsSent = clientList.filter((c) => c.report_sent_at).length;
 
         return json(200, {
@@ -1089,18 +1161,45 @@ serve(async (req) => {
               .order('created_at', { ascending: false }),
           ]);
 
-        // Fetch the client's plan to derive insurance policies
+        // Fetch the client's plan to derive insurance policies, mutual funds, and stocks
         let planData: any = null;
         if (client.plan_id) {
           const { data: plan } = await admin
             .from('financial_plans')
-            .select('id, expense_categories, policies')
+            .select('id, expense_categories, asset_categories, policies')
             .eq('id', client.plan_id)
             .maybeSingle();
           planData = plan;
         }
         const planPolicies = extractPlanPolicies(client, planData);
         const planInsurance = planData?.expense_categories?.insurance || {};
+        const mfInvestments = planData?.asset_categories?.investments || {};
+        const planMutualFunds = extractPlanMutualFunds(planData);
+
+        // Derive Stocks / ETFs
+        const rawStocks = Array.isArray(mfInvestments?.equityHoldings)
+          ? mfInvestments.equityHoldings
+          : [];
+        const planStocks = rawStocks.map((st: any) => {
+          const qty = Number(st?.quantity) || 0;
+          const buy = Number(st?.buyPrice) || 0;
+          const curr = Number(st?.currentPrice) || 0;
+          const investedValue = qty > 0 && buy > 0 ? qty * buy : 0;
+          const currentValue =
+            qty > 0 && curr > 0 ? Math.round(qty * curr) : Number(st?.currentValue) || 0;
+          const gainLoss = investedValue > 0 && currentValue > 0 ? currentValue - investedValue : null;
+          return {
+            tickerId: st?.tickerId || '',
+            companyName: st?.companyName || st?.tickerId || 'Stock / ETF',
+            exchange: st?.exchange || '',
+            quantity: qty,
+            buyPrice: buy > 0 ? buy : null,
+            currentPrice: curr > 0 ? curr : null,
+            investedValue,
+            currentValue,
+            gainLoss,
+          };
+        });
 
         return json(200, {
           success: true,
@@ -1108,6 +1207,8 @@ serve(async (req) => {
             client,
             policies: planPolicies,
             plan_insurance: planInsurance,
+            plan_mutual_funds: planMutualFunds,
+            plan_stocks: planStocks,
             folios: folios || [],
             activities: activities || [],
             documents: documents || [],

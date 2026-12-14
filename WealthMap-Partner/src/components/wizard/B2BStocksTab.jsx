@@ -9,6 +9,11 @@ const stockDayCache = new Map();
 
 const toStored = (v) => (v == null ? '' : String(v));
 
+const sanitizeDecimal = (val) =>
+  String(val ?? '')
+    .replace(/[^0-9.]/g, '')
+    .replace(/(\..*)\./g, '$1');
+
 const formatInr = (val, decimals = 0) => {
   const num = Number(val);
   if (!Number.isFinite(num)) return '₹0';
@@ -508,13 +513,12 @@ const B2BStocksTab = () => {
                         </div>
                       ) : (
                         <input
-                          type="number"
-                          step="any"
-                          min="0"
+                          type="text"
+                          inputMode="decimal"
                           className="conversational-input"
                           placeholder="0.00"
                           value={item.currentPrice ?? ''}
-                          onChange={(e) => handleUpdate(index, { currentPrice: e.target.value })}
+                          onChange={(e) => handleUpdate(index, { currentPrice: sanitizeDecimal(e.target.value) })}
                         />
                       )}
                     </div>
@@ -524,13 +528,12 @@ const B2BStocksTab = () => {
                         Buy Price (₹)
                       </label>
                       <input
-                        type="number"
-                        step="any"
-                        min="0"
+                        type="text"
+                        inputMode="decimal"
                         className="conversational-input"
                         placeholder="0.00"
                         value={item.buyPrice ?? ''}
-                        onChange={(e) => handleUpdate(index, { buyPrice: e.target.value })}
+                        onChange={(e) => handleUpdate(index, { buyPrice: sanitizeDecimal(e.target.value) })}
                       />
                     </div>
 
@@ -539,13 +542,12 @@ const B2BStocksTab = () => {
                         No. of Shares
                       </label>
                       <input
-                        type="number"
-                        step="any"
-                        min="0"
+                        type="text"
+                        inputMode="decimal"
                         className="conversational-input"
                         placeholder="0"
                         value={item.quantity ?? ''}
-                        onChange={(e) => handleUpdate(index, { quantity: e.target.value })}
+                        onChange={(e) => handleUpdate(index, { quantity: sanitizeDecimal(e.target.value) })}
                       />
                     </div>
 
