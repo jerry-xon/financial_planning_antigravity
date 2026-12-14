@@ -1667,6 +1667,77 @@ let saved;
         return json(200, { success: true, data: detail });
       }
 
+      case 'search_stock': {
+        const partnerRes = await assertPartner(admin, user.id);
+        if (!partnerRes.ok) return partnerRes.response;
+
+        const apiKey = Deno.env.get('INDIANAPI_KEY')?.trim();
+        if (!apiKey) {
+          return json(503, {
+            success: false,
+            error: 'IndianAPI key is not configured on the server (INDIANAPI_KEY).',
+          });
+        }
+
+        const name = String(body.name ?? body.search ?? '').trim();
+        if (name.length < 2) {
+          return json(400, {
+            success: false,
+            error: 'Please enter at least 2 characters to search a stock or ETF.',
+          });
+        }
+
+        const stockRes = await fetch(
+          `https://stock.indianapi.in/stock?name=${encodeURIComponent(name)}`,
+          {
+            method: 'GET',
+            headers: {
+              'X-API-Key': apiKey,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(10000),
+          },
+        );
+
+        const stockPayload = await stockRes.json().catch(() => null);
+        if (!stockRes.ok) {
+          const errMsg = unwrapWealthTickerError(stockPayload, stockRes.status);
+          return json(stockRes.status >= 400 && stockRes.status < 600 ? stockRes.status : 502, {
+            success: false,
+            error: errMsg,
+          });
+        }
+
+        if (!stockPayload || typeof stockPayload !== 'object' || (!stockPayload.companyName && !stockPayload.tickerId)) {
+          return json(404, {
+            success: false,
+            error: `No stock or ETF found matching "${name}".`,
+          });
+        }
+
+        const cp = stockPayload.currentPrice && typeof stockPayload.currentPrice === 'object'
+          ? stockPayload.currentPrice
+          : {};
+        const nseNum = cp.NSE != null && cp.NSE !== '' ? Number(cp.NSE) : null;
+        const bseNum = cp.BSE != null && cp.BSE !== '' ? Number(cp.BSE) : null;
+
+        return json(200, {
+          success: true,
+          data: {
+            tickerId: stockPayload.tickerId ?? name.toUpperCase(),
+            companyName: stockPayload.companyName ?? name,
+            industry: stockPayload.industry ?? '',
+            percentChange: stockPayload.percentChange != null ? Number(stockPayload.percentChange) : null,
+            currentPrice: {
+              NSE: Number.isFinite(nseNum) ? nseNum : null,
+              BSE: Number.isFinite(bseNum) ? bseNum : null,
+            },
+            yearHigh: stockPayload.yearHigh != null ? Number(stockPayload.yearHigh) : null,
+            yearLow: stockPayload.yearLow != null ? Number(stockPayload.yearLow) : null,
+          },
+        });
+      }
+
       default:
         return json(400, {
           success: false,
@@ -1702,6 +1773,7 @@ let saved;
             'get_mf_categories',
             'list_mf_amcs',
             'get_mf_amc_detail',
+            'search_stock',
           ],
         });
     }

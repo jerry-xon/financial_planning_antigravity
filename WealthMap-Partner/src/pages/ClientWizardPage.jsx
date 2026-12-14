@@ -12,6 +12,7 @@ import BreakdownExpenses from '../../../apps/web/src/components/DetailedHub/Form
 import BreakdownDebt from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownDebt';
 import B2BBreakdownInsurance from '../components/wizard/B2BBreakdownInsurance';
 import B2BMutualFundsTab from '../components/wizard/B2BMutualFundsTab';
+import B2BStocksTab from '../components/wizard/B2BStocksTab';
 import B2BBreakdownSavings from '../components/wizard/B2BBreakdownSavings';
 import B2BBreakdownAssets from '../components/wizard/B2BBreakdownAssets';
 import BreakdownLiabilities from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownLiabilities';
@@ -34,6 +35,7 @@ const DETAIL_TABS = [
   { id: 'emis', title: 'EMIs & Debts', Comp: BreakdownDebt },
   { id: 'insurance', title: 'Insurance Premiums', Comp: B2BBreakdownInsurance },
   { id: 'mutualFunds', title: 'Mutual Funds', Comp: B2BMutualFundsTab },
+  { id: 'stocks', title: 'Stocks / ETFs', Comp: B2BStocksTab },
   { id: 'savings', title: 'Savings & Investments', Comp: B2BBreakdownSavings },
   { id: 'assets', title: 'Assets', Comp: B2BBreakdownAssets },
   { id: 'liabilities', title: 'Liabilities', Comp: BreakdownLiabilities },
@@ -157,7 +159,11 @@ function WizardBody({
             </Field>
           </>
         ) : ActiveDetail ? (
-          <ActiveDetail hideTitle onOpenMutualFunds={() => setStep(6)} />
+          <ActiveDetail
+            hideTitle
+            onOpenMutualFunds={() => setStep(6)}
+            onOpenStocks={() => setStep(7)}
+          />
         ) : null}
 
         {error ? <p style={{ color: 'var(--danger)' }}>{error}</p> : null}

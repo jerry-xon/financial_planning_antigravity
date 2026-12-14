@@ -1,6 +1,7 @@
-import React, { useState, useCallback, useMemo } from 'react';
-import { Plus, Trash2, TrendingUp, BarChart2, CheckCircle2, Clock, Scale, PieChart, Building2 } from 'lucide-react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { Plus, Trash2, TrendingUp, BarChart2, CheckCircle2, Clock, Scale, PieChart, Building2, RefreshCw } from 'lucide-react';
 import { useFinancialPlan } from '../../lib/PartnerPlanContext';
+import { invokePartnerApi } from '../../lib/partnerApi';
 import { getSavingsMonthlyAmount } from '../../../../apps/web/src/components/DetailedFlow/savingsDetailSync';
 import CurrencyInput from '../../../../apps/web/src/components/common/CurrencyInput';
 import MfSchemeSearchBar, { textOf } from './MfSchemeSearchBar';
@@ -8,6 +9,8 @@ import MfSchemeResearchModal from './MfSchemeResearchModal';
 import MfSchemeCompareModal from './MfSchemeCompareModal';
 import MfPortfolioAnalysisModal from './MfPortfolioAnalysisModal';
 import MfAmcExplorerModal from './MfAmcExplorerModal';
+
+const navDayCache = new Map();
 
 const toStored = (v) => (v == null ? '' : String(v));
 
@@ -61,6 +64,8 @@ const B2BMutualFundsTab = () => {
   const [compareOpen, setCompareOpen] = useState(false);
   const [portfolioAnalysisOpen, setPortfolioAnalysisOpen] = useState(false);
   const [amcExplorerOpen, setAmcExplorerOpen] = useState(false);
+  const [refreshingNavs, setRefreshingNavs] = useState(false);
+  const didAutoRefreshRef = useRef(false);
 
   const investments = assetCategories.investments || {};
   const mfConfig = investments.mutualFundsConfig || {};
@@ -175,6 +180,81 @@ const B2BMutualFundsTab = () => {
     },
     [investsInMf, approvedByClient, syncToPlanTotals, setAssetCategories],
   );
+
+  const refreshNavs = useCallback(
+    async (forceAll = false) => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const allItems = [...sipList, ...lumpsumList];
+      const codesToFetch = Array.from(
+        new Set(
+          allItems
+            .filter((it) => {
+              if (!it?.schemeCode) return false;
+              if (forceAll) return true;
+              return !it.navDate || String(it.navDate) < todayIso;
+            })
+            .map((it) => String(it.schemeCode)),
+        ),
+      );
+      if (codesToFetch.length === 0) return;
+
+      setRefreshingNavs(true);
+      try {
+        const latestByCode = new Map();
+        await Promise.all(
+          codesToFetch.map(async (code) => {
+            const cacheKey = `${code}:${todayIso}`;
+            if (!forceAll && navDayCache.has(cacheKey)) {
+              latestByCode.set(code, navDayCache.get(cacheKey));
+              return;
+            }
+            const res = await invokePartnerApi('get_mf_scheme_metrics', { schemeCode: code });
+            const info = {
+              latestNav: res?.latestNav ?? null,
+              navDate: res?.navDate ?? null,
+            };
+            navDayCache.set(cacheKey, info);
+            latestByCode.set(code, info);
+          }),
+        );
+
+        const applyFreshNav = (item) => {
+          if (!item?.schemeCode) return item;
+          const fresh = latestByCode.get(String(item.schemeCode));
+          if (!fresh || fresh.latestNav == null) return item;
+          const navNum = Number(fresh.latestNav);
+          const unitsNum = parseFloat(item.units);
+          const nextVal =
+            Number.isFinite(unitsNum) && unitsNum > 0 && Number.isFinite(navNum) && navNum > 0
+              ? String(Math.round(unitsNum * navNum))
+              : item.currentValue;
+          return {
+            ...item,
+            latestNav: fresh.latestNav,
+            navDate: fresh.navDate || item.navDate,
+            currentValue: nextVal,
+          };
+        };
+
+        const nextSip = sipList.map(applyFreshNav);
+        const nextLumpsum = lumpsumList.map(applyFreshNav);
+        commitLists(nextSip, nextLumpsum);
+      } catch {
+        // Keep existing NAV snapshot silently if refresh fails
+      } finally {
+        setRefreshingNavs(false);
+      }
+    },
+    [sipList, lumpsumList, commitLists],
+  );
+
+  // Auto-refresh stale NAVs once when opening Tab 6
+  useEffect(() => {
+    if (didAutoRefreshRef.current) return;
+    if (sipList.length === 0 && lumpsumList.length === 0) return;
+    didAutoRefreshRef.current = true;
+    refreshNavs(false);
+  }, [sipList.length, lumpsumList.length, refreshNavs]);
 
   const handleToggleInvestsInMf = useCallback(
     (checked) => {
@@ -421,6 +501,29 @@ const B2BMutualFundsTab = () => {
             }}
           >
             <Scale size={14} /> Compare Schemes
+          </button>
+          <button
+            type="button"
+            onClick={() => refreshNavs(true)}
+            disabled={refreshingNavs || (sipList.length === 0 && lumpsumList.length === 0)}
+            title="Fetch latest NAVs from WealthTicker and recalculate portfolio values"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              padding: '0.32rem 0.7rem',
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              background: '#ffffff',
+              color: '#334155',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              cursor: refreshingNavs ? 'wait' : 'pointer',
+              opacity: sipList.length === 0 && lumpsumList.length === 0 ? 0.5 : 1,
+            }}
+          >
+            <RefreshCw size={13} className={refreshingNavs ? 'spin' : ''} />
+            {refreshingNavs ? 'Refreshing...' : 'Refresh NAVs'}
           </button>
           <button
             type="button"

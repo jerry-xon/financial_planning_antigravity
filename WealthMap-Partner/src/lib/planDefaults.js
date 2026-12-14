@@ -240,6 +240,7 @@ export const WIZARD_STEPS = [
   { id: 'emis', title: 'EMIs & Debts' },
   { id: 'insurance', title: 'Insurance Premiums' },
   { id: 'mutualFunds', title: 'Mutual Funds' },
+  { id: 'stocks', title: 'Stocks / ETFs' },
   { id: 'savings', title: 'Savings & Investments' },
   { id: 'assets', title: 'Assets' },
   { id: 'liabilities', title: 'Liabilities' },

@@ -49,7 +49,6 @@ const CurrencyField = ({ label, value, onChange, placeholder = '0', readOnly, on
 const CASH_EQUITY_FIELDS = [
   { category: 'cash', key: 'savings', label: 'Bank Savings' },
   { category: 'cash', key: 'cashInHand', label: 'Cash-in-hand' },
-  { category: 'investments', key: 'equity', label: 'Equity Investments (Stocks, ETFs)' },
   { category: 'realEstate', key: 'landPlot', label: 'Land / Plot (Investment)' },
 ];
 
@@ -67,7 +66,7 @@ const RETIREMENT_FIELDS = [
   { category: 'retirement', key: 'nps', label: 'NPS' },
 ];
 
-const B2BBreakdownAssets = ({ onOpenMutualFunds }) => {
+const B2BBreakdownAssets = ({ onOpenMutualFunds, onOpenStocks }) => {
   const {
     assetCategories,
     handleAssetChange,
@@ -97,6 +96,8 @@ const B2BBreakdownAssets = ({ onOpenMutualFunds }) => {
     [breakdown.lumpsum],
   );
   const totalMfPortfolio = Number(investments.mutualFunds) || (sipCorpusTotal + lumpsumTotal);
+  const equityHoldings = Array.isArray(investments.equityHoldings) ? investments.equityHoldings : [];
+  const totalEquityPortfolio = Number(investments.equity) || 0;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', paddingBottom: '2rem' }}>
@@ -112,6 +113,63 @@ const B2BBreakdownAssets = ({ onOpenMutualFunds }) => {
               onChange={(val) => handleAssetChange(category, key, val)}
             />
           ))}
+        </div>
+
+        {/* ── Read-Only Summary: Equity Investments (Managed in 7. Stocks / ETFs) ── */}
+        <div
+          style={{
+            marginTop: '0.75rem',
+            padding: '0.9rem 1rem',
+            border: '1px solid #e2e8f0',
+            borderRadius: '10px',
+            background: '#f8fafc',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <TrendingUp size={16} style={{ color: 'var(--primary)' }} />
+              <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+                Equity Investments (Stocks, ETFs)
+              </span>
+            </div>
+            <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.2rem' }}>
+              {equityHoldings.length > 0
+                ? `${equityHoldings.length} holding${equityHoldings.length > 1 ? 's' : ''} • Managed in Stocks / ETFs tab`
+                : 'Managed in the Stocks / ETFs tab'}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <div style={{ fontSize: '1.02rem', fontWeight: 700, color: 'var(--primary)' }}>
+              {formatInr(totalEquityPortfolio)}
+            </div>
+            {onOpenStocks && (
+              <button
+                type="button"
+                onClick={onOpenStocks}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.25rem',
+                  padding: '0.35rem 0.7rem',
+                  borderRadius: '7px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: 'var(--primary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Manage in Stocks / ETFs <ArrowUpRight size={14} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* ── Read-Only Summary: Mutual Funds Portfolio (Managed in 6. Mutual Funds) ── */}
