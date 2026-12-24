@@ -33,7 +33,7 @@ const DISCLAIMER_TEXT = [
     'Finbrella shall not be held liable for any decisions taken based on this report.'
 ];
 
-const ExecutiveSummarySection = () => {
+const ExecutiveSummarySection = ({ isB2B = false }) => {
     const { user } = useAuth();
     const launchRecommendationAction = useLaunchRecommendationAction();
     const {
@@ -150,7 +150,7 @@ const ExecutiveSummarySection = () => {
     };
 
     useEffect(() => {
-        if (!planId) return;
+        if (isB2B || !planId) return;
         let cancelled = false;
 
         const run = async () => {
@@ -199,7 +199,7 @@ const ExecutiveSummarySection = () => {
         return () => {
             cancelled = true;
         };
-    }, [planId, report.totalScore, report.overallCategory, report.confidence.confidencePct, report.pillars]);
+    }, [isB2B, planId, report.totalScore, report.overallCategory, report.confidence.confidencePct, report.pillars]);
 
     const scenarioResult = useMemo(
         () => buildWhatIfScenario(report, scenario),
@@ -241,7 +241,7 @@ const ExecutiveSummarySection = () => {
                         <div className="es-score-info">
                             <span className="es-score-band">{report.overallGrade} {report.overallCategory}</span>
                             {/* Inline confidence badge */}
-                            <span className="es-confidence-badge" title="100% data completeness">
+                            <span className="es-confidence-badge">
                                 ● 100% data completeness
                             </span>
                         </div>
@@ -250,9 +250,11 @@ const ExecutiveSummarySection = () => {
                             <span className="es-chip es-chip-focus">Focus areas: {report.bottomPillars.map(p => p.shortName).join(', ')}</span>
                         </div>
                     </div>
-                    <button className="es-export-btn" onClick={printOnePager}>
-                        <Download size={16} /> Export PDF One-Pager
-                    </button>
+                    {!isB2B && (
+                        <button className="es-export-btn" onClick={printOnePager}>
+                            <Download size={16} /> Export PDF One-Pager
+                        </button>
+                    )}
                 </section>
 
 
@@ -294,49 +296,59 @@ const ExecutiveSummarySection = () => {
 
 
             <section className="es-simulator">
-                <h3>If You Improve X, Score Can Become Y</h3>
+                <div className="es-sim-header">
+                    <div>
+                        <h3>If You Improve X, Score Can Become Y</h3>
+                        <p className="es-sim-subtitle">
+                            Adjust any lever below to preview its impact on your Financial Readiness Score.
+                        </p>
+                    </div>
+                    <button type="button" className="es-reset-btn" onClick={() => setScenario(report.baseMetrics)}>
+                        Reset to current values
+                    </button>
+                </div>
                 <div className="es-simulator-grid">
                     <div className="es-sim-controls">
-                        <label>
-                            Emergency fund coverage (months)
-                            <input type="range" min="0" max="12" step="0.5" value={scenario.emergencyMonths} onChange={(e) => updateScenarioValue('emergencyMonths', parseFloat(e.target.value))} />
-                            <span>{scenario.emergencyMonths} months</span>
-                        </label>
-                        <label>
-                            Investment ratio (% of income)
-                            <input type="range" min="0" max="40" step="1" value={scenario.investmentRatioPct} onChange={(e) => updateScenarioValue('investmentRatioPct', parseFloat(e.target.value))} />
-                            <span>{scenario.investmentRatioPct}%</span>
-                        </label>
-                        <label>
-                            Surplus ratio (% of income)
-                            <input type="range" min="0" max="40" step="1" value={scenario.surplusRatioPct} onChange={(e) => updateScenarioValue('surplusRatioPct', parseFloat(e.target.value))} />
-                            <span>{scenario.surplusRatioPct}%</span>
-                        </label>
-                        <label>
-                            Life coverage ratio (% of need)
-                            <input type="range" min="0" max="150" step="5" value={scenario.lifeCoverageRatioPct} onChange={(e) => updateScenarioValue('lifeCoverageRatioPct', parseFloat(e.target.value))} />
-                            <span>{scenario.lifeCoverageRatioPct}%</span>
-                        </label>
-                        <label>
-                            Health cover (lakh)
-                            <input type="range" min="0" max="30" step="1" value={scenario.healthCoverLakh} onChange={(e) => updateScenarioValue('healthCoverLakh', parseFloat(e.target.value))} />
-                            <span>{scenario.healthCoverLakh}L</span>
-                        </label>
-                        <label>
-                            Goal readiness average (%)
-                            <input type="range" min="0" max="150" step="5" value={scenario.goalReadinessPct} onChange={(e) => updateScenarioValue('goalReadinessPct', parseFloat(e.target.value))} />
-                            <span>{scenario.goalReadinessPct}%</span>
-                        </label>
+                        {[
+                            { key: 'emergencyMonths', label: 'Emergency fund coverage', min: 0, max: 12, step: 0.5, display: `${scenario.emergencyMonths} months` },
+                            { key: 'investmentRatioPct', label: 'Investment ratio (% of income)', min: 0, max: 40, step: 1, display: `${scenario.investmentRatioPct}%` },
+                            { key: 'surplusRatioPct', label: 'Surplus ratio (% of income)', min: 0, max: 40, step: 1, display: `${scenario.surplusRatioPct}%` },
+                            { key: 'lifeCoverageRatioPct', label: 'Life coverage ratio (% of need)', min: 0, max: 150, step: 5, display: `${scenario.lifeCoverageRatioPct}%` },
+                            { key: 'healthCoverLakh', label: 'Health cover', min: 0, max: 30, step: 1, display: `${scenario.healthCoverLakh}L` },
+                            { key: 'goalReadinessPct', label: 'Goal readiness average', min: 0, max: 150, step: 5, display: `${scenario.goalReadinessPct}%` },
+                        ].map((ctrl) => (
+                            <label key={ctrl.key} className="es-sim-control-row">
+                                <div className="es-sim-control-top">
+                                    <span className="es-sim-control-label">{ctrl.label}</span>
+                                    <span className="es-sim-control-pill">{ctrl.display}</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min={ctrl.min}
+                                    max={ctrl.max}
+                                    step={ctrl.step}
+                                    value={scenario[ctrl.key]}
+                                    onChange={(e) => updateScenarioValue(ctrl.key, parseFloat(e.target.value))}
+                                />
+                            </label>
+                        ))}
                     </div>
                     <div className="es-sim-result">
-                        <button className="es-reset-btn" onClick={() => setScenario(report.baseMetrics)}>Reset to current values</button>
-                        <div className="es-sim-card">
-                            <span>Current Score</span>
-                            <strong>{report.totalScore}/100</strong>
+                        <div className="es-sim-scores-pair">
+                            <div className="es-sim-card">
+                                <span>Current Score</span>
+                                <strong>{report.totalScore}<small>/100</small></strong>
+                            </div>
+                            <div className="es-sim-card es-sim-card--projected">
+                                <span>Projected Score</span>
+                                <strong>{scenarioResult.nextTotal}<small>/100</small></strong>
+                            </div>
                         </div>
-                        <div className="es-sim-card">
-                            <span>Projected Score</span>
-                            <strong>{scenarioResult.nextTotal}/100</strong>
+                        <div className="es-sim-progress-track">
+                            <div
+                                className="es-sim-progress-fill"
+                                style={{ width: `${Math.max(0, Math.min(100, scenarioResult.nextTotal))}%` }}
+                            />
                         </div>
                         <div className={`es-sim-uplift ${upliftClass}`}>
                             {scenarioResult.uplift >= 0 ? '+' : ''}{scenarioResult.uplift} points
@@ -348,18 +360,7 @@ const ExecutiveSummarySection = () => {
                 </div>
             </section>
 
-<section className="es-uplift">
-                    <h3>Score Uplift Opportunities</h3>
-                    <div className="es-uplift-grid">
-                        {report.upliftOpportunities.map((op) => (
-                            <div key={op.key} className="es-uplift-card">
-                                <p>{op.label}</p>
-                                <strong>+{op.uplift} points</strong>
-                            </div>
-                        ))}
-                    </div>
-                </section>
-
+{!isB2B && (
 <section className="es-trend">
                     <h3>Monthly Trend Tracking</h3>
                     {trendRows.length < 2 ? (
@@ -381,23 +382,30 @@ const ExecutiveSummarySection = () => {
                         </div>
                     )}
                 </section>
+)}
 
 <section className="es-actions">
                     <h3>Your Priority Next Steps</h3>
                     <div className="es-accordion">
                         {priorityRecommendations.map((rec) => {
                             const model = toPresentationModel(rec);
+                            const isExpanded = !isB2B && expandedAccordionId === model.id;
                             return (
                                 <div key={model.id} className="es-accordion-item">
-                                    <div className="es-accordion-header" onClick={() => setExpandedAccordionId(id => id === model.id ? null : model.id)}>
+                                    <div
+                                        className={`es-accordion-header ${isB2B ? 'es-accordion-header--static' : ''}`}
+                                        onClick={isB2B ? undefined : () => setExpandedAccordionId(id => id === model.id ? null : model.id)}
+                                    >
                                         <span className="es-accordion-dot" style={{ background: getPriorityColor(model.severity) }}></span>
                                         <div className="es-accordion-content">
                                             <h4 className="es-accordion-title">{model.title}</h4>
                                             <p className="es-accordion-summary">{model.summary}</p>
                                         </div>
-                                        <ChevronDown size={16} className={`es-accordion-chevron ${expandedAccordionId === model.id ? 'es-rotated' : ''}`} />
+                                        {!isB2B && (
+                                            <ChevronDown size={16} className={`es-accordion-chevron ${isExpanded ? 'es-rotated' : ''}`} />
+                                        )}
                                     </div>
-                                    {expandedAccordionId === model.id && (
+                                    {isExpanded && (
                                         <div className="es-accordion-panel">
                                             <div className="es-accordion-body">
                                                 {model.businessMeaning && <p className="es-accordion-business">{model.businessMeaning}</p>}
@@ -599,19 +607,33 @@ const ExecutiveSummarySection = () => {
                 .es-confidence-band { margin: 0.65rem 0 0; font-size: 0.88rem; color: var(--text-muted); font-weight: 700; }
                 .es-confidence-pillars { border: 1px solid #e2e8f0; border-radius: 14px; padding: 1rem; display: grid; gap: 0.5rem; }
                 .es-confidence-row { display: flex; justify-content: space-between; font-size: 0.9rem; }
-                .es-simulator-grid { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 1rem; }
-                .es-sim-controls { border: 1px solid #e2e8f0; border-radius: 14px; padding: 1rem; display: grid; gap: 0.8rem; }
-                .es-sim-controls label { font-size: 0.82rem; color: var(--text-muted); display: grid; gap: 0.35rem; }
-                .es-sim-controls input { width: 100%; }
-                .es-sim-controls span { font-weight: 700; color: var(--text-main); font-size: 0.88rem; }
-                .es-sim-result { border: 1px solid #e2e8f0; border-radius: 14px; padding: 1rem; display: grid; gap: 0.75rem; align-content: start; }
-                .es-sim-card { background: #f8fafc; border-radius: 10px; padding: 0.75rem; display: flex; justify-content: space-between; align-items: center; }
-                .es-reset-btn { border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.45rem 0.65rem; background: #fff; color: #0f172a; cursor: pointer; font-size: 0.8rem; font-weight: 600; justify-self: start; }
-                .es-sim-card strong { font-size: 1.05rem; }
-                .es-sim-uplift { font-size: 1.3rem; font-weight: 800; color: var(--text-main); }
-                .es-uplift-pos { color: #16a34a; }
-                .es-uplift-neg { color: #dc2626; }
-                .es-sim-band { margin: 0; color: var(--text-muted); font-size: 0.9rem; }
+                .es-sim-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+                .es-sim-header h3 { margin: 0 0 0.25rem; }
+                .es-sim-subtitle { margin: 0; font-size: 0.88rem; color: var(--text-muted); }
+                .es-simulator-grid { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 1.25rem; align-items: start; }
+                .es-sim-controls { border: 1px solid #e2e8f0; border-radius: 16px; padding: 1.15rem; display: grid; gap: 0.85rem; background: #fff; }
+                .es-sim-control-row { display: grid; gap: 0.45rem; padding: 0.65rem 0.8rem; border-radius: 10px; background: #f8fafc; border: 1px solid #f1f5f9; }
+                .es-sim-control-top { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+                .es-sim-control-label { font-size: 0.84rem; font-weight: 600; color: var(--text-main); }
+                .es-sim-control-pill { font-size: 0.8rem; font-weight: 700; color: #0369a1; background: #e0f2fe; padding: 0.2rem 0.6rem; border-radius: 999px; white-space: nowrap; }
+                .es-sim-control-row input[type="range"] { width: 100%; accent-color: #0ea5e9; cursor: pointer; margin: 0; }
+                .es-sim-result { border: 1px solid #bae6fd; border-radius: 16px; padding: 1.25rem; display: grid; gap: 0.9rem; align-content: start; background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%); position: sticky; top: 1rem; }
+                .es-sim-scores-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+                .es-sim-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 0.85rem; display: flex; flex-direction: column; gap: 0.25rem; }
+                .es-sim-card span { font-size: 0.75rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+                .es-sim-card strong { font-size: 1.45rem; font-weight: 800; color: var(--text-main); line-height: 1.1; }
+                .es-sim-card strong small { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); margin-left: 2px; }
+                .es-sim-card--projected { border-color: #7dd3fc; background: #f8fdff; }
+                .es-sim-card--projected strong { color: #0369a1; }
+                .es-sim-progress-track { height: 10px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+                .es-sim-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #10b981); transition: width 0.25s ease; }
+                .es-reset-btn { border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.45rem 0.75rem; background: #fff; color: #0f172a; cursor: pointer; font-size: 0.8rem; font-weight: 600; }
+                .es-reset-btn:hover { background: #f8fafc; }
+                .es-sim-uplift { font-size: 1.25rem; font-weight: 800; color: var(--text-main); padding: 0.45rem 0.85rem; border-radius: 10px; background: #f8fafc; text-align: center; }
+                .es-uplift-pos { color: #16a34a; background: #ecfdf5; }
+                .es-uplift-neg { color: #dc2626; background: #fef2f2; }
+                .es-sim-band { margin: 0; color: var(--text-muted); font-size: 0.88rem; text-align: center; }
+                .es-accordion-header--static { cursor: default; }
                 .es-uplift-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
                 .es-uplift-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem; background: #fff; }
                 .es-uplift-card p { margin: 0 0 0.5rem; font-size: 0.9rem; color: var(--text-main); }

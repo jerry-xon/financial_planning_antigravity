@@ -100,7 +100,7 @@ const GoalCostGrowthBar = ({ goal }) => {
 };
 
 const FutureSelfSection = () => {
-    const { goals, income, expenseCategories, inflationRates, familyMembers, hasSpouseIncome } = useFinancialPlan();
+    const { goals, income, expenseCategories, assetCategories, inflationRates, familyMembers, hasSpouseIncome } = useFinancialPlan();
 
     const cashFlowResults = useMemo(
         () => calculateCashFlow(income, expenseCategories, familyMembers, hasSpouseIncome),
@@ -108,8 +108,8 @@ const FutureSelfSection = () => {
     );
 
     const report = useMemo(
-        () => buildFutureSelfReport({ goals, cashFlowResults, expenseCategories, inflationRates }),
-        [goals, cashFlowResults, expenseCategories, inflationRates]
+        () => buildFutureSelfReport({ goals, cashFlowResults, expenseCategories, assetCategories, inflationRates }),
+        [goals, cashFlowResults, expenseCategories, assetCategories, inflationRates]
     );
 
     const timelineMaxYear = useMemo(() => {
@@ -118,8 +118,8 @@ const FutureSelfSection = () => {
     }, [report.enrichedGoals]);
 
     const readinessAssumptionsNote = useMemo(
-        () => buildReadinessAssumptionsNote(report.cashSnapshot, inflationRates),
-        [report.cashSnapshot, inflationRates]
+        () => buildReadinessAssumptionsNote(report.cashSnapshot),
+        [report.cashSnapshot]
     );
 
     if (!report.hasGoals) {
@@ -267,7 +267,112 @@ const FutureSelfSection = () => {
                     })}
             </RevealSection>
 
-            {/* Section 2 — Income Journey */}
+            {/* Section 2 — Readiness (HOW CLOSE ARE YOU TO YOUR GOALS?) */}
+            <div className="fs-section-divider" style={{ marginTop: '4rem' }}>
+                <div className="fs-divider-line" />
+                <span className="fs-divider-label">HOW CLOSE ARE YOU TO YOUR GOALS?</span>
+                <div className="fs-divider-line" />
+            </div>
+
+            <RevealSection className="fs-readiness-scope" delay={50}>
+                <p>
+                    Readiness check for each of your planned goals, based on your existing investment corpus and current monthly investments today.
+                </p>
+                <div className="fs-readiness-baseline-pills">
+                    <span className="fs-baseline-pill">
+                        Existing Investment Corpus Today: <strong>{formatCurrency(cashSnapshot.existingInvestmentCorpus)}</strong>
+                    </span>
+                    <span className="fs-baseline-pill">
+                        Current Monthly Investments: <strong>{formatCurrency(cashSnapshot.currentMonthlyInvestment)}/mo</strong>
+                    </span>
+                </div>
+            </RevealSection>
+
+            <RevealSection className="fs-readiness-assumptions-wrap" delay={80}>
+                <p className="fs-readiness-note fs-readiness-assumptions-global">
+                    <Info size={14} />
+                    <span>{readinessAssumptionsNote}</span>
+                </p>
+            </RevealSection>
+
+            {goalReadiness.map((goal, idx) => {
+                const Icon = getGoalIcon(goal.name);
+                const accent = getGoalAccent(goal);
+                return (
+                    <RevealSection key={goal.id} className="fs-readiness-card-wrap" delay={100 + idx * 80}>
+                        <div className="fs-readiness-card">
+                            <div className="fs-readiness-header">
+                                <div
+                                    className="fs-goal-icon"
+                                    style={{ background: accent.bgTint, color: accent.color }}
+                                >
+                                    <Icon size={24} />
+                                </div>
+                                <div>
+                                    <h3 className="fs-readiness-title">{goal.name}</h3>
+                                </div>
+                            </div>
+
+                            <div className="fs-readiness-bar-wrap">
+                                <div className="fs-readiness-bar-labels">
+                                    <span>Projected resources</span>
+                                    <span>{goal.coveragePercent}% of target</span>
+                                </div>
+                                <div className="fs-readiness-bar-track">
+                                    <div
+                                        className={`fs-readiness-bar-fill ${goal.isAchievable ? 'fs-bar-ok' : 'fs-bar-gap'}`}
+                                        style={{ width: `${goal.coveragePercent}%` }}
+                                    />
+                                </div>
+                                <div className="fs-readiness-target-line">
+                                    Target ({goal.targetYear}): {formatCompactFS(goal.futureCost)}
+                                </div>
+                            </div>
+
+                            <div className="fs-readiness-metrics">
+                                <div className="fs-readiness-metric">
+                                    <span className="fs-metric-label">
+                                        Available Projected Corpus by {goal.targetYear}
+                                    </span>
+                                    <span className="fs-metric-value">{formatCurrency(goal.totalProjected)}</span>
+                                    {goal.deductedForEarlierGoals > 0 && (
+                                        <span className="fs-metric-sub">
+                                            After {formatCompactFS(goal.deductedForEarlierGoals)} allocated to earlier goals
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="fs-readiness-metric">
+                                    <span className="fs-metric-label">
+                                        {goal.isAchievable ? 'Funding Status' : 'Shortfall / Gap'}
+                                    </span>
+                                    <span
+                                        className="fs-metric-value"
+                                        style={{ color: goal.isAchievable ? '#10B981' : '#EF4444' }}
+                                    >
+                                        {goal.isAchievable ? 'Fully Funded ✓' : formatCurrency(goal.gap)}
+                                    </span>
+                                    {goal.extraMonthlySipNeeded > 0 && (
+                                        <span className="fs-metric-sub">
+                                            Extra SIP needed today: {formatCurrency(goal.extraMonthlySipNeeded)}/mo
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className={`fs-verdict ${goal.isAchievable ? 'fs-verdict-ok' : 'fs-verdict-gap'}`}>
+                                {goal.isAchievable ? (
+                                    <CheckCircle2 size={22} />
+                                ) : (
+                                    <AlertTriangle size={22} />
+                                )}
+                                <p>{goal.isAchievable ? goal.comfortableMessage : goal.gapMessage}</p>
+                            </div>
+                        </div>
+                    </RevealSection>
+                );
+            })}
+
+            {/* Section 3 — Income Journey (Shifted below HOW CLOSE ARE YOU TO YOUR GOALS?) */}
             <div className="fs-section-divider" style={{ marginTop: '4rem' }}>
                 <div className="fs-divider-line" />
                 <span className="fs-divider-label">YOUR INCOME JOURNEY AHEAD — Future Earnings</span>
@@ -345,84 +450,6 @@ const FutureSelfSection = () => {
                 </p>
             </RevealSection>
 
-            {/* Section 3 — Readiness */}
-            <div className="fs-section-divider" style={{ marginTop: '4rem' }}>
-                <div className="fs-divider-line" />
-                <span className="fs-divider-label">HOW CLOSE ARE YOU TO YOUR GOALS?</span>
-                <div className="fs-divider-line" />
-            </div>
-
-            <RevealSection className="fs-readiness-scope" delay={50}>
-                <p>
-                    Readiness check for each of your planned goals, based on your current investments and projected future surplus.
-                </p>
-            </RevealSection>
-
-            <RevealSection className="fs-readiness-assumptions-wrap" delay={80}>
-                <p className="fs-readiness-note fs-readiness-assumptions-global">
-                    <Info size={14} />
-                    <span>{readinessAssumptionsNote}</span>
-                </p>
-            </RevealSection>
-
-            {goalReadiness.map((goal, idx) => {
-                const Icon = getGoalIcon(goal.name);
-                const accent = getGoalAccent(goal);
-                return (
-                    <RevealSection key={goal.id} className="fs-readiness-card-wrap" delay={100 + idx * 80}>
-                        <div className="fs-readiness-card">
-                            <div className="fs-readiness-header">
-                                <div
-                                    className="fs-goal-icon"
-                                    style={{ background: accent.bgTint, color: accent.color }}
-                                >
-                                    <Icon size={24} />
-                                </div>
-                                <div>
-                                    <h3 className="fs-readiness-title">{goal.name}</h3>
-                                </div>
-                            </div>
-
-                            <div className="fs-readiness-bar-wrap">
-                                <div className="fs-readiness-bar-labels">
-                                    <span>Projected resources</span>
-                                    <span>{goal.coveragePercent}% of target</span>
-                                </div>
-                                <div className="fs-readiness-bar-track">
-                                    <div
-                                        className={`fs-readiness-bar-fill ${goal.isAchievable ? 'fs-bar-ok' : 'fs-bar-gap'}`}
-                                        style={{ width: `${goal.coveragePercent}%` }}
-                                    />
-                                </div>
-                                <div className="fs-readiness-target-line">
-                                    Target: {formatCompactFS(goal.futureCost)}
-                                </div>
-                            </div>
-
-                            <div className="fs-readiness-metrics">
-                                <div className="fs-readiness-metric">
-                                    <span className="fs-metric-label">Projected value of current monthly investments by {goal.targetYear}</span>
-                                    <span className="fs-metric-value">{formatCurrency(goal.projectedCurrentSips)}</span>
-                                </div>
-                                <div className="fs-readiness-metric">
-                                    <span className="fs-metric-label">Projected Future Surplus by {goal.targetYear}</span>
-                                    <span className="fs-metric-value">{formatCurrency(goal.projectedFutureSurplus)}</span>
-                                </div>
-                            </div>
-
-                            <div className={`fs-verdict ${goal.isAchievable ? 'fs-verdict-ok' : 'fs-verdict-gap'}`}>
-                                {goal.isAchievable ? (
-                                    <CheckCircle2 size={22} />
-                                ) : (
-                                    <AlertTriangle size={22} />
-                                )}
-                                <p>{goal.isAchievable ? goal.comfortableMessage : goal.gapMessage}</p>
-                            </div>
-                        </div>
-                    </RevealSection>
-                );
-            })}
-
             <style>{`
                 .fs-container { width: 100%; max-width: 100%; background: #fff; padding: 0; margin: 0; }
                 .fs-empty-state { text-align: center; padding: 6rem 2rem; max-width: 520px; margin: 0 auto; }
@@ -497,6 +524,9 @@ const FutureSelfSection = () => {
 
                 .fs-readiness-scope { max-width: 760px; margin: 0 auto 1rem; padding: 0 2rem; text-align: center; color: var(--text-muted); line-height: 1.7; font-style: italic; }
                 .fs-readiness-scope p { margin: 0; }
+                .fs-readiness-baseline-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.75rem; margin-top: 1rem; font-style: normal; }
+                .fs-baseline-pill { font-size: 0.84rem; color: var(--text-main); background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 999px; padding: 0.45rem 0.95rem; }
+                .fs-metric-sub { width: 100%; font-size: 0.78rem; color: var(--text-muted); margin-top: 0.15rem; }
                 .fs-readiness-assumptions-wrap { max-width: 820px; margin: 0 auto 1.5rem; padding: 0 2rem; }
                 .fs-readiness-assumptions-global { margin-bottom: 0; }
 

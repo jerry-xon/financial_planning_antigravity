@@ -5,7 +5,7 @@
 
 import { calculateFutureCost } from '../GoalModule/GoalLogic';
 import { getGrowthSavingsMonthly } from '../DetailedFlow/savingsDetailSync';
-import { computeSIPProjection } from './MoneyStoryLogic';
+import { getAssetAmount, getPortfolioBreakdownTotal } from '../DetailedFlow/wealthDetailSync';
 
 export const HORIZON_YEARS = 5;
 export const DEFAULT_INVESTMENT_CAGR = 12;
@@ -67,9 +67,19 @@ export const getMonthlyInvestmentForProjection = (expenseCategories = {}) => {
 };
 
 /**
- * Cash-flow snapshot for income journey & surplus projections.
+ * Existing investment corpus today (excludes liquid cash / emergency fund & residential property).
+ * Prefers detailed portfolio breakdown; falls back to summaryPortfolioValue.
  */
-export const buildCashFlowSnapshot = (cashFlowResults, expenseCategories) => {
+export const getExistingInvestmentCorpus = (assetCategories = {}) => {
+    const detailed = getPortfolioBreakdownTotal(assetCategories);
+    if (detailed > 0) return detailed;
+    return getAssetAmount(assetCategories?.summaryPortfolioValue);
+};
+
+/**
+ * Cash-flow & existing corpus snapshot for income journey & goal readiness.
+ */
+export const buildCashFlowSnapshot = (cashFlowResults, expenseCategories, assetCategories = {}) => {
     const monthlyIncome = cashFlowResults?.totalIncome || 0;
     const householdMonthly = cashFlowResults?.categorySums?.household || 0;
     const emiMonthly = cashFlowResults?.categorySums?.emi || 0;
@@ -80,6 +90,7 @@ export const buildCashFlowSnapshot = (cashFlowResults, expenseCategories) => {
     const monthlySurplus = Math.max(0, monthlyIncome - monthlyCommitted);
     const { amount: currentMonthlyInvestment, source: investmentProjectionSource } =
         getMonthlyInvestmentForProjection(expenseCategories);
+    const existingInvestmentCorpus = getExistingInvestmentCorpus(assetCategories);
 
     return {
         monthlyIncome,
@@ -91,7 +102,8 @@ export const buildCashFlowSnapshot = (cashFlowResults, expenseCategories) => {
         monthlyCommitted,
         monthlySurplus,
         currentMonthlyInvestment,
-        investmentProjectionSource
+        investmentProjectionSource,
+        existingInvestmentCorpus
     };
 };
 
@@ -130,81 +142,63 @@ export const buildDreamsHeadline = (enrichedGoals) => {
 };
 
 /**
- * Project FV of growing monthly surplus invested at CAGR until goal horizon.
- * Income grows annually; household inflates; EMIs + insurance + savings stay flat.
+ * Chronological waterfall readiness across goals sorted by target year.
+ * Uses only today's existing investment corpus + current monthly investments at 12% CAGR,
+ * deducting funds consumed by earlier goals before compounding toward later goals.
  */
-export const projectFutureSurplusFV = ({
-    monthlyIncome,
-    householdMonthly,
-    fixedOutflow,
-    yearsToGoal,
-    incomeGrowthPct,
-    householdInflationPct,
-    cagrPct = DEFAULT_INVESTMENT_CAGR
-}) => {
-    const totalMonths = Math.max(1, Math.round(yearsToGoal * 12));
-    const r = cagrPct / 100 / 12;
-    let balance = 0;
-    let monthIndex = 0;
-    let yearIndex = 0;
+export const buildGoalReadinessSequence = (enrichedGoals = [], cashSnapshot = {}) => {
+    const sorted = [...enrichedGoals].sort(
+        (a, b) => a.targetYear - b.targetYear || a.yearsToGoal - b.yearsToGoal
+    );
+    const r = (DEFAULT_INVESTMENT_CAGR / 100) / 12;
+    const monthlySip = cashSnapshot.currentMonthlyInvestment || 0;
+    let runningBalance = cashSnapshot.existingInvestmentCorpus || 0;
+    let prevMonths = 0;
+    let cumulativeAllocated = 0;
 
-    while (monthIndex < totalMonths) {
-        const income = monthlyIncome * Math.pow(1 + incomeGrowthPct / 100, yearIndex);
-        const household = householdMonthly * Math.pow(1 + householdInflationPct / 100, yearIndex);
-        const surplus = Math.max(0, income - household - fixedOutflow);
-
-        for (let m = 0; m < 12 && monthIndex < totalMonths; m++) {
-            balance = balance * (1 + r) + surplus;
-            monthIndex++;
+    return sorted.map((goal) => {
+        const goalMonths = Math.max(1, Math.round((goal.yearsToGoal || 0) * 12));
+        for (let m = prevMonths; m < goalMonths; m++) {
+            runningBalance = (runningBalance + monthlySip) * (1 + r);
         }
-        yearIndex++;
-    }
+        prevMonths = goalMonths;
 
-    return Math.round(balance);
-};
+        const totalProjected = Math.round(runningBalance);
+        const futureCost = goal.futureCost || 0;
+        const allocatedToGoal = Math.min(totalProjected, futureCost);
+        const gap = Math.max(0, futureCost - totalProjected);
+        const isAchievable = totalProjected >= futureCost;
+        const coveragePercent = futureCost > 0
+            ? Math.min(100, Math.round((totalProjected / futureCost) * 100))
+            : 0;
+        const extraMonthlySipNeeded = gap > 0
+            ? computeRequiredMonthlySIP(gap, DEFAULT_INVESTMENT_CAGR, goal.yearsToGoal)
+            : 0;
+        const deductedForEarlierGoals = cumulativeAllocated;
 
-export const buildGoalReadiness = (enrichedGoal, cashSnapshot, inflationRates) => {
-    const incomeGrowthPct = parseFloat(inflationRates?.incomeIncrement) || 10;
-    const householdInflationPct = parseFloat(inflationRates?.householdInflation) || 6;
+        runningBalance = Math.max(0, runningBalance - allocatedToGoal);
+        cumulativeAllocated += allocatedToGoal;
 
-    const projectedCurrentSips = computeSIPProjection(
-        cashSnapshot.currentMonthlyInvestment,
-        DEFAULT_INVESTMENT_CAGR,
-        enrichedGoal.yearsToGoal
-    ).futureValue;
-
-    const projectedFutureSurplus = projectFutureSurplusFV({
-        monthlyIncome: cashSnapshot.monthlyIncome,
-        householdMonthly: cashSnapshot.householdMonthly,
-        fixedOutflow: cashSnapshot.fixedOutflow,
-        yearsToGoal: enrichedGoal.yearsToGoal,
-        incomeGrowthPct,
-        householdInflationPct
+        return {
+            ...goal,
+            totalProjected,
+            allocatedToGoal,
+            deductedForEarlierGoals,
+            gap,
+            isAchievable,
+            coveragePercent,
+            extraMonthlySipNeeded,
+            investmentProjectionSource: cashSnapshot.investmentProjectionSource,
+            comfortableMessage:
+                'Your existing investment corpus and current monthly investments are sufficient to fund this goal on schedule.',
+            gapMessage:
+                'Based on your current investments today, there is a shortfall for this goal. Increasing your monthly SIP today can bridge this gap.'
+        };
     });
-
-    const totalProjected = projectedCurrentSips + projectedFutureSurplus;
-    const futureCost = enrichedGoal.futureCost;
-    const gap = Math.max(0, futureCost - totalProjected);
-    const isAchievable = totalProjected >= futureCost;
-    const coveragePercent = futureCost > 0 ? Math.min(100, Math.round((totalProjected / futureCost) * 100)) : 0;
-
-    return {
-        ...enrichedGoal,
-        projectedCurrentSips,
-        projectedFutureSurplus,
-        totalProjected,
-        gap,
-        isAchievable,
-        coveragePercent,
-        incomeGrowthPct,
-        householdInflationPct,
-        investmentProjectionSource: cashSnapshot.investmentProjectionSource,
-        comfortableMessage:
-            'Your current financial path indicates that this goal is comfortably achievable if your savings and income trends continue as expected.',
-        gapMessage:
-            'Based on current projections, there may be a gap between the resources available and the estimated future cost of this goal.'
-    };
 };
+
+export const buildGoalReadiness = (enrichedGoal, cashSnapshot) =>
+    buildGoalReadinessSequence([enrichedGoal], cashSnapshot)[0];
 
 export const buildIncomeJourney = (cashSnapshot, inflationRates, currentYear = new Date().getFullYear()) => {
     const incomeGrowthPct = parseFloat(inflationRates?.incomeIncrement) || 10;
@@ -237,23 +231,18 @@ export const buildIncomeJourney = (cashSnapshot, inflationRates, currentYear = n
     };
 };
 
-export const buildReadinessAssumptionsNote = (cashSnapshot, inflationRates) => {
-    const incomeGrowthPct = parseFloat(inflationRates?.incomeIncrement) || 10;
-    const householdInflationPct = parseFloat(inflationRates?.householdInflation) || 6;
-    let note =
-        `As your income grows over time, the amount available for future savings and investments is also expected to increase. ` +
-        `Thoughtful allocation of this growing surplus can significantly improve your ability to achieve important life goals. ` +
-        `Projections assume income growth at ${incomeGrowthPct}% p.a., household inflation at ${householdInflationPct}%, ` +
-        `and investment returns at ${DEFAULT_INVESTMENT_CAGR}% on monthly investments and surplus allocations.`;
+export const buildReadinessAssumptionsNote = (cashSnapshot) => {
+    const base =
+        `Projections are based strictly on what you have built today — your existing investment corpus ` +
+        `plus your current monthly growth investments (SIPs, mutual funds, PPF, NPS) compounded at ` +
+        `${DEFAULT_INVESTMENT_CAGR}% CAGR. Funds used by earlier goals are deducted before projecting ` +
+        `for later goals, and unallocated future surplus is not assumed.`;
 
-    if (cashSnapshot.investmentProjectionSource === 'summary_consolidated') {
-        note =
-            `Your monthly investment total from the summary flow (SIPs, mutual funds, stocks, retirement contributions, etc.) ` +
-            `is assumed to be invested monthly at ${DEFAULT_INVESTMENT_CAGR}% CAGR until each goal year. ` +
-            `Safer savings such as FDs and RDs are excluded from this projection. ${note}`;
+    if (cashSnapshot?.investmentProjectionSource === 'summary_consolidated') {
+        return `${base} Safer savings such as FDs and RDs in monthly savings are excluded from the SIP projection.`;
     }
 
-    return note;
+    return base;
 };
 
 export const formatCompactFS = (amount) => {
@@ -271,15 +260,14 @@ export const buildFutureSelfReport = ({
     goals,
     cashFlowResults,
     expenseCategories,
+    assetCategories,
     inflationRates,
     currentYear = new Date().getFullYear()
 }) => {
-    const cashSnapshot = buildCashFlowSnapshot(cashFlowResults, expenseCategories);
+    const cashSnapshot = buildCashFlowSnapshot(cashFlowResults, expenseCategories, assetCategories);
     const validGoals = getValidGoals(goals);
     const enrichedGoals = validGoals.map((g) => enrichGoal(g, currentYear));
-    const goalReadiness = enrichedGoals
-        .map((g) => buildGoalReadiness(g, cashSnapshot, inflationRates))
-        .sort((a, b) => a.targetYear - b.targetYear || a.yearsToGoal - b.yearsToGoal);
+    const goalReadiness = buildGoalReadinessSequence(enrichedGoals, cashSnapshot);
 
     return {
         cashSnapshot,

@@ -1,6 +1,6 @@
 import React, { useMemo, useEffect, useState, useRef } from 'react';
 import { ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { TrendingUp, Wallet, CreditCard, PiggyBank, BarChart3, Shield, AlertTriangle, Landmark, ArrowRight, Gem, Building2, Banknote, Layers, Info } from 'lucide-react';
+import { TrendingUp, Wallet, CreditCard, PiggyBank, Shield, AlertTriangle, Landmark, Banknote, Layers, Droplets, Waves, X, ChevronRight } from 'lucide-react';
 import { useFinancialPlan } from '../../contexts/FinancialPlanContext';
 import { calculateCashFlow, formatCurrency } from '../CashFlowModule/CashFlowLogic';
 import { calculateNetWorth } from '../AssetModule/AssetLogic';
@@ -11,6 +11,8 @@ import {
     computeSIPProjection,
     buildAssetBreakdownData,
     buildLiabilityBreakdownData,
+    buildIncomeVsLegacyDetails,
+    buildIncomeBreakdownItems,
     formatCompact
 } from './MoneyStoryLogic';
 import { calculateProtectionData, calculateContingencyData } from './SafetyNetLogic';
@@ -230,6 +232,86 @@ const MoneyStorySection = () => {
     const INCOME_COLOR = '#00A9F2';
     const LEGACY_COLOR = '#94A3B8';
 
+    const [activeTab, setActiveTab] = useState('river');
+    const [selectedRiverCard, setSelectedRiverCard] = useState(null);
+    const [hoveredSegmentIdx, setHoveredSegmentIdx] = useState(null);
+
+    useEffect(() => {
+        if (!selectedRiverCard) return undefined;
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') setSelectedRiverCard(null);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [selectedRiverCard]);
+
+    const incomeVsLegacyDetails = useMemo(
+        () => buildIncomeVsLegacyDetails(assetCategories),
+        [assetCategories]
+    );
+
+    const incomeBreakdownItems = useMemo(
+        () => buildIncomeBreakdownItems(income, familyMembers, hasSpouseIncome),
+        [income, familyMembers, hasSpouseIncome]
+    );
+
+    const riverCards = useMemo(() => {
+        const byCategory = (cat) =>
+            (cashFlowResults.expenseBreakdown || []).filter((item) => item.category === cat);
+        return [
+            {
+                id: 'income',
+                label: 'Total Monthly Income',
+                value: cashFlowResults.totalIncome,
+                color: '#10B981',
+                icon: <Wallet size={22} />,
+                items: incomeBreakdownItems,
+                emptyText: 'No income sources recorded yet.',
+            },
+            {
+                id: 'household',
+                label: 'Monthly Household Expenses',
+                value: cashFlowResults.categorySums?.household || 0,
+                color: '#EF4444',
+                icon: <CreditCard size={22} />,
+                items: byCategory('Household & Lifestyle'),
+                emptyText: 'No household expenses recorded yet.',
+            },
+            {
+                id: 'emi',
+                label: 'Total Monthly EMIs',
+                value: cashFlowResults.categorySums?.emi || 0,
+                color: '#F59E0B',
+                icon: <Landmark size={22} />,
+                items: byCategory('EMIs'),
+                emptyText: 'No EMIs recorded yet.',
+            },
+            {
+                id: 'insurance',
+                label: 'Monthly Insurance Premiums',
+                value: cashFlowResults.categorySums?.insurance || 0,
+                color: '#8B5CF6',
+                icon: <Shield size={22} />,
+                items: byCategory('Insurance Premiums'),
+                emptyText: 'No insurance premiums recorded yet.',
+            },
+            {
+                id: 'savings',
+                label: 'Total Monthly Savings',
+                value: cashFlowResults.totalSavings,
+                color: '#6366F1',
+                icon: <PiggyBank size={22} />,
+                items: byCategory('Savings & Investments'),
+                emptyText: 'No monthly savings recorded yet.',
+            },
+        ];
+    }, [cashFlowResults, incomeBreakdownItems]);
+
+    const activeModalCard = useMemo(
+        () => riverCards.find((card) => card.id === selectedRiverCard) || null,
+        [riverCards, selectedRiverCard]
+    );
+
     return (
         <div className="ms-container">
 
@@ -247,294 +329,411 @@ const MoneyStorySection = () => {
                 </p>
             </RevealSection>
 
-
-
             {/* ══════════════════════════════════════════════
-                THE RIVER — MONTHLY CASH FLOW
+                SECTION TABS: THE RIVER vs THE LAKE
                ══════════════════════════════════════════════ */}
-            <div className="ms-section-divider">
-                <div className="ms-divider-line" />
-                <span className="ms-divider-label">THE RIVER — Monthly Cash Flow</span>
-                <div className="ms-divider-line" />
+            <div className="ms-tabs-wrapper" role="tablist" aria-label="Money Story Sections">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'river'}
+                    className={`ms-tab-btn ${activeTab === 'river' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('river')}
+                >
+                    <span className="ms-tab-icon" style={{ color: '#00A9F2' }}>
+                        <Waves size={20} />
+                    </span>
+                    <span className="ms-tab-text">
+                        <span className="ms-tab-title">THE RIVER — Monthly Cash Flow</span>
+                        <span className="ms-tab-desc">
+                            Money outflow out of your total monthly income
+                        </span>
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'lake'}
+                    className={`ms-tab-btn ${activeTab === 'lake' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('lake')}
+                >
+                    <span className="ms-tab-icon" style={{ color: '#10B981' }}>
+                        <Droplets size={20} />
+                    </span>
+                    <span className="ms-tab-text">
+                        <span className="ms-tab-title">THE LAKE — Where Wealth Accumulates</span>
+                        <span className="ms-tab-desc">
+                            Residual money accumulating into net worth, like water filling a lake
+                        </span>
+                    </span>
+                </button>
             </div>
 
-            {/* Hero: Unallocated Surplus */}
-            <RevealSection className="ms-hero-block ms-hero-surplus-block">
-                <div className="ms-hero-number">
-                    <AnimatedCounter value={surplusData.unallocated} />
-                </div>
-                <p className="ms-hero-label">Unallocated Surplus / Month</p>
-                <p className="ms-hero-yearly-projection">
-                    = {formatCurrency(surplusData.yearlyUnallocated)} saved a year — enough to fund your wealth building, protection goals and emergency reserves.
-                </p>
-                <div className="ms-hero-gradient-bar" />
-            </RevealSection>
+            {activeTab === 'river' && (
+                <div key="river" role="tabpanel" className="ms-tab-panel">
+                    {/* ══════════════════════════════════════════════
+                        THE RIVER — MONTHLY CASH FLOW
+                       ══════════════════════════════════════════════ */}
+                    <div className="ms-section-divider">
+                        <div className="ms-divider-line" />
+                        <span className="ms-divider-label">THE RIVER — Monthly Cash Flow</span>
+                        <div className="ms-divider-line" />
+                    </div>
 
-            {/* Stat Cards */}
-            <RevealSection className="ms-stat-strip" delay={200}>
-                <div className="ms-stat-card">
-                    <div className="ms-stat-accent" style={{ background: '#10B981' }} />
-                    <div className="ms-stat-icon" style={{ color: '#10B981' }}><Wallet size={22} /></div>
-                    <div className="ms-stat-info">
-                        <span className="ms-stat-label">Total Monthly Income</span>
-                        <span className="ms-stat-value">{formatCurrency(cashFlowResults.totalIncome)}</span>
-                    </div>
-                </div>
-                <div className="ms-stat-card">
-                    <div className="ms-stat-accent" style={{ background: '#EF4444' }} />
-                    <div className="ms-stat-icon" style={{ color: '#EF4444' }}><CreditCard size={22} /></div>
-                    <div className="ms-stat-info">
-                        <span className="ms-stat-label">Monthly Household Expenses</span>
-                        <span className="ms-stat-value">{formatCurrency(cashFlowResults.categorySums?.household || 0)}</span>
-                    </div>
-                </div>
-                <div className="ms-stat-card">
-                    <div className="ms-stat-accent" style={{ background: '#F59E0B' }} />
-                    <div className="ms-stat-icon" style={{ color: '#F59E0B' }}><Landmark size={22} /></div>
-                    <div className="ms-stat-info">
-                        <span className="ms-stat-label">Total Monthly EMIs</span>
-                        <span className="ms-stat-value">{formatCurrency(cashFlowResults.categorySums?.emi || 0)}</span>
-                    </div>
-                </div>
-                <div className="ms-stat-card">
-                    <div className="ms-stat-accent" style={{ background: '#8B5CF6' }} />
-                    <div className="ms-stat-icon" style={{ color: '#8B5CF6' }}><Shield size={22} /></div>
-                    <div className="ms-stat-info">
-                        <span className="ms-stat-label">Monthly Insurance Premiums</span>
-                        <span className="ms-stat-value">{formatCurrency(cashFlowResults.categorySums?.insurance || 0)}</span>
-                    </div>
-                </div>
-                <div className="ms-stat-card">
-                    <div className="ms-stat-accent" style={{ background: '#6366F1' }} />
-                    <div className="ms-stat-icon" style={{ color: '#6366F1' }}><PiggyBank size={22} /></div>
-                    <div className="ms-stat-info">
-                        <span className="ms-stat-label">Total Monthly Savings</span>
-                        <span className="ms-stat-value">{formatCurrency(cashFlowResults.totalSavings)}</span>
-                    </div>
-                </div>
-            </RevealSection>
-
-            {/* Money Flow Strip */}
-            {flowSegments.length > 0 && (
-                <RevealSection className="ms-flow-strip-section" delay={300}>
-                    <div className="ms-flow-strip-wrapper">
-                        <div className="ms-flow-strip-bar">
-                            {flowSegments.map((seg, idx) => (
-                                <div 
-                                    key={idx} 
-                                    className="ms-flow-strip-segment" 
-                                    style={{ width: `${seg.percent}%`, backgroundColor: seg.color }}
-                                    title={`${seg.name}: ${formatCurrency(seg.value)}`}
-                                >
-                                    {seg.percent > 5 && (
-                                        <span className="ms-flow-strip-label">{Math.round(seg.percent)}%</span>
-                                    )}
-                                </div>
-                            ))}
+                    {/* Hero: Unallocated Surplus */}
+                    <RevealSection className="ms-hero-block ms-hero-surplus-block">
+                        <div className="ms-hero-number">
+                            <AnimatedCounter value={surplusData.unallocated} />
                         </div>
-                        <div className="ms-flow-strip-legend">
-                            {flowSegments.map((seg, idx) => (
-                                <div key={idx} className="ms-flow-strip-legend-item">
-                                    <span className="ms-flow-strip-dot" style={{ backgroundColor: seg.color }} />
-                                    <span className="ms-flow-strip-name">{seg.name}</span>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </RevealSection>
-            )}
-
-            {/* ══════════════════════════════════════════════
-                THE LAKE — WHERE WEALTH ACCUMULATES
-               ══════════════════════════════════════════════ */}
-            <div className="ms-section-divider" style={{ marginTop: '4rem' }}>
-                <div className="ms-divider-line" />
-                <span className="ms-divider-label">THE LAKE — Where Wealth Accumulates</span>
-                <div className="ms-divider-line" />
-            </div>
-
-            {/* Hero: Net Worth */}
-            <RevealSection className="ms-hero-block">
-                <div className="ms-hero-number" style={{ color: 'var(--color-1)' }}>
-                    <AnimatedCounter value={assetResults.netWorth} />
-                </div>
-                <p className="ms-hero-label">Total Net Worth</p>
-
-                {/* Owned vs Financed bar */}
-                {assetResults.totalAssets > 0 && (
-                    <div className="ms-owned-bar-wrapper">
-                        <div className="ms-owned-bar-labels">
-                            <span className="ms-owned-label">
-                                <span className="ms-dot" style={{ background: '#10B981' }} />
-                                Owned {Math.round(ownedFinanced.ownedPercent)}%
-                            </span>
-                            <span className="ms-owned-label">
-                                <span className="ms-dot" style={{ background: '#EF4444' }} />
-                                Financed {Math.round(ownedFinanced.financedPercent)}%
-                            </span>
-                        </div>
-                        <div className="ms-owned-bar-track">
-                            <div
-                                className="ms-owned-bar-fill"
-                                style={{ width: `${ownedFinanced.ownedPercent}%`, background: '#10B981' }}
-                            />
-                            <div
-                                className="ms-owned-bar-fill"
-                                style={{ width: `${ownedFinanced.financedPercent}%`, background: '#EF4444' }}
-                            />
-                        </div>
-                    </div>
-                )}
-            </RevealSection>
-
-            {/* Income vs Legacy Assets — Hero Stat */}
-            <RevealSection className="ms-hero-block" delay={200}>
-                <div className="ms-hero-number" style={{ color: INCOME_COLOR, fontSize: 'clamp(3rem, 6vw, 4.5rem)' }}>
-                    {Math.round(assetClassification.incomePercent)}%
-                </div>
-                <p className="ms-hero-label">of your wealth consists of Income Assets</p>
-
-                {/* Unified Donut */}
-                {assetClassification.grandTotal > 0 && (
-                    <div className="ms-donut-unified">
-                        <div className="ms-donut-chart-large">
-                            <ResponsiveContainer width={220} height={220}>
-                                <PieChart>
-                                    <Pie
-                                        data={incomeVsLegacyData}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={75}
-                                        outerRadius={105}
-                                        paddingAngle={2}
-                                        dataKey="value"
-                                        stroke="none"
-                                        startAngle={90}
-                                        endAngle={-270}
-                                    >
-                                        {incomeVsLegacyData.map((entry, i) => (
-                                            <Cell key={i} fill={entry.name === 'Income Assets' ? INCOME_COLOR : LEGACY_COLOR} />
-                                        ))}
-                                    </Pie>
-                                </PieChart>
-                            </ResponsiveContainer>
-                            <div className="ms-donut-center">
-                                <span className="ms-donut-pct" style={{ fontSize: '1.2rem' }}>{formatCompact(assetClassification.grandTotal)}</span>
-                                <span className="ms-donut-sub">Total</span>
-                            </div>
-                        </div>
-
-                        <div className="ms-donut-legend-unified">
-                            <div className="ms-donut-legend-card">
-                                <div className="ms-donut-legend-header">
-                                    <span className="ms-donut-legend-dot" style={{ background: INCOME_COLOR }} />
-                                    <h4>Income Assets</h4>
-                                    <span className="ms-donut-legend-pct" style={{ color: INCOME_COLOR }}>{Math.round(assetClassification.incomePercent)}%</span>
-                                </div>
-                                <p className="ms-donut-desc">Assets delivering predictable cash — Mutual Funds, Equity, FDs, Retirement Accounts, Bank Savings</p>
-                            </div>
-                            <div className="ms-donut-legend-card">
-                                <div className="ms-donut-legend-header">
-                                    <span className="ms-donut-legend-dot" style={{ background: LEGACY_COLOR }} />
-                                    <h4>Legacy Assets</h4>
-                                    <span className="ms-donut-legend-pct" style={{ color: LEGACY_COLOR }}>{Math.round(assetClassification.legacyPercent)}%</span>
-                                </div>
-                                <p className="ms-donut-desc">Assets that pass to next generations — Residential Property, Land, Gold, Vehicles</p>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </RevealSection>
-
-            {/* THE PROBLEM — Insight Callout (Moved Up) */}
-            {assetClassification.grandTotal > 0 && assetClassification.legacyPercent > 50 && (
-                <RevealSection className="ms-problem-callout" delay={300}>
-                    <div className="ms-problem-icon">
-                        <AlertTriangle size={28} />
-                    </div>
-                    <div className="ms-problem-content">
-                        <h3 className="ms-problem-title">Your lake is frozen.</h3>
-                        <p className="ms-problem-text">
-                            Most of what you own — your home, gold, land — can't be sold or reinvested without disrupting your life. Only about <strong>{fractionalPhrase}</strong> of your net worth is actually working for you, growing and generating income. To build long-term financial freedom, focus new savings toward income-generating assets like mutual funds, equity, and retirement accounts.
+                        <p className="ms-hero-label">Unallocated Surplus / Month</p>
+                        <p className="ms-hero-yearly-projection">
+                            = {formatCurrency(surplusData.yearlyUnallocated)} saved a year — enough to fund your wealth building, protection goals and emergency reserves.
                         </p>
-                    </div>
-                </RevealSection>
-            )}
+                        <div className="ms-hero-gradient-bar" />
+                    </RevealSection>
 
-            {assetClassification.grandTotal > 0 && assetClassification.legacyPercent <= 50 && (
-                <RevealSection className="ms-problem-callout ms-healthy-callout" delay={300}>
-                    <div className="ms-problem-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
-                        <TrendingUp size={28} />
-                    </div>
-                    <div className="ms-problem-content">
-                        <h3 className="ms-problem-title" style={{ color: '#10B981' }}>Your wealth is working for you.</h3>
-                        <p className="ms-problem-text">
-                            <strong>{Math.round(assetClassification.incomePercent)}%</strong> of your wealth is in <strong>Income Assets</strong> — 
-                            investments that actively grow and compound. This is a healthy portfolio balance. Continue building 
-                            wealth through systematic investments to maintain this momentum.
-                        </p>
-                    </div>
-                </RevealSection>
-            )}
-
-            {/* Assets & Liabilities Breakdown — Two-column */}
-            <RevealSection className="ms-balance-sheet" delay={300}>
-                <div className="ms-balance-col">
-                    <div className="ms-balance-header">
-                        <Layers size={20} style={{ color: '#10B981' }} />
-                        <h3>Assets</h3>
-                        <span className="ms-balance-total">{formatCurrency(assetResults.totalAssets)}</span>
-                    </div>
-                    <div className="ms-balance-items">
-                        {assetBreakdown.map((item, idx) => (
-                            <div className="ms-balance-row" key={idx}>
-                                <div className="ms-balance-row-top">
-                                    <span className="ms-balance-name">
-                                        <span className="ms-dot" style={{ background: item.color }} />
-                                        {item.name}
+                    {/* Stat Cards (Clickable for itemized breakdown) */}
+                    <RevealSection className="ms-stat-strip" delay={200}>
+                        {riverCards.map((card) => (
+                            <button
+                                key={card.id}
+                                type="button"
+                                className="ms-stat-card ms-stat-card-btn"
+                                onClick={() => setSelectedRiverCard(card.id)}
+                                aria-label={`View breakdown for ${card.label}`}
+                            >
+                                <div className="ms-stat-accent" style={{ background: card.color }} />
+                                <div className="ms-stat-icon" style={{ color: card.color }}>{card.icon}</div>
+                                <div className="ms-stat-info">
+                                    <span className="ms-stat-label">{card.label}</span>
+                                    <span className="ms-stat-value">{formatCurrency(card.value)}</span>
+                                    <span className="ms-stat-cta">
+                                        View details <ChevronRight size={13} />
                                     </span>
-                                    <span className="ms-balance-pct">{item.percentage}%</span>
                                 </div>
-                                <div className="ms-balance-bar-track">
-                                    <div className="ms-balance-bar-fill" style={{ width: `${item.percentage}%`, background: item.color }} />
-                                </div>
-                                <span className="ms-balance-amount">{formatCurrency(item.value)}</span>
-                            </div>
+                            </button>
                         ))}
-                        {assetBreakdown.length === 0 && (
-                            <p className="ms-empty">No assets recorded yet.</p>
-                        )}
-                    </div>
-                </div>
+                    </RevealSection>
 
-                <div className="ms-balance-col">
-                    <div className="ms-balance-header">
-                        <Banknote size={20} style={{ color: '#EF4444' }} />
-                        <h3>Liabilities</h3>
-                        <span className="ms-balance-total" style={{ color: '#EF4444' }}>{formatCurrency(assetResults.totalLiabilities)}</span>
+                    {/* Money Flow Strip with instant hover tooltip */}
+                    {flowSegments.length > 0 && (
+                        <RevealSection className="ms-flow-strip-section" delay={300}>
+                            <div className="ms-flow-strip-wrapper">
+                                <div className="ms-flow-strip-bar">
+                                    {flowSegments.map((seg, idx) => (
+                                        <div
+                                            key={idx}
+                                            tabIndex={0}
+                                            className={`ms-flow-strip-segment ${idx === 0 ? 'ms-seg-first' : ''} ${idx === flowSegments.length - 1 ? 'ms-seg-last' : ''}`}
+                                            style={{ width: `${seg.percent}%`, backgroundColor: seg.color }}
+                                            onMouseEnter={() => setHoveredSegmentIdx(idx)}
+                                            onMouseLeave={() => setHoveredSegmentIdx(null)}
+                                            onFocus={() => setHoveredSegmentIdx(idx)}
+                                            onBlur={() => setHoveredSegmentIdx(null)}
+                                        >
+                                            {seg.percent > 5 && (
+                                                <span className="ms-flow-strip-label">{Math.round(seg.percent)}%</span>
+                                            )}
+                                            {hoveredSegmentIdx === idx && (
+                                                <div className="ms-flow-tooltip" role="tooltip">
+                                                    <span className="ms-flow-tooltip-dot" style={{ backgroundColor: seg.color }} />
+                                                    <span>
+                                                        <strong>{seg.name}:</strong> {formatCurrency(seg.value)} out of {formatCurrency(cashFlowResults.totalIncome)}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                                <div className="ms-flow-strip-legend">
+                                    {flowSegments.map((seg, idx) => (
+                                        <div key={idx} className="ms-flow-strip-legend-item">
+                                            <span className="ms-flow-strip-dot" style={{ backgroundColor: seg.color }} />
+                                            <span className="ms-flow-strip-name">{seg.name}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </RevealSection>
+                    )}
+                </div>
+            )}
+
+            {activeTab === 'lake' && (
+                <div key="lake" role="tabpanel" className="ms-tab-panel">
+                    {/* ══════════════════════════════════════════════
+                        THE LAKE — WHERE WEALTH ACCUMULATES
+                       ══════════════════════════════════════════════ */}
+                    <div className="ms-section-divider">
+                        <div className="ms-divider-line" />
+                        <span className="ms-divider-label">THE LAKE — Where Wealth Accumulates</span>
+                        <div className="ms-divider-line" />
                     </div>
-                    <div className="ms-balance-items">
-                        {liabilityBreakdown.map((item, idx) => (
-                            <div className="ms-balance-row" key={idx}>
-                                <div className="ms-balance-row-top">
-                                    <span className="ms-balance-name">
+
+                    {/* Hero: Net Worth */}
+                    <RevealSection className="ms-hero-block">
+                        <div className="ms-hero-number" style={{ color: 'var(--color-1)' }}>
+                            <AnimatedCounter value={assetResults.netWorth} />
+                        </div>
+                        <p className="ms-hero-label">Total Net Worth</p>
+
+                        {/* Owned vs Financed bar */}
+                        {assetResults.totalAssets > 0 && (
+                            <div className="ms-owned-bar-wrapper">
+                                <div className="ms-owned-bar-labels">
+                                    <span className="ms-owned-label">
+                                        <span className="ms-dot" style={{ background: '#10B981' }} />
+                                        Owned {Math.round(ownedFinanced.ownedPercent)}%
+                                    </span>
+                                    <span className="ms-owned-label">
                                         <span className="ms-dot" style={{ background: '#EF4444' }} />
-                                        {item.name}
+                                        Financed {Math.round(ownedFinanced.financedPercent)}%
                                     </span>
-                                    <span className="ms-balance-pct">{item.percentage}%</span>
                                 </div>
-                                <div className="ms-balance-bar-track">
-                                    <div className="ms-balance-bar-fill" style={{ width: `${item.percentage}%`, background: '#EF4444' }} />
+                                <div className="ms-owned-bar-track">
+                                    <div
+                                        className="ms-owned-bar-fill"
+                                        style={{ width: `${ownedFinanced.ownedPercent}%`, background: '#10B981' }}
+                                    />
+                                    <div
+                                        className="ms-owned-bar-fill"
+                                        style={{ width: `${ownedFinanced.financedPercent}%`, background: '#EF4444' }}
+                                    />
                                 </div>
-                                <span className="ms-balance-amount">{formatCurrency(item.value)}</span>
                             </div>
-                        ))}
-                        {liabilityBreakdown.length === 0 && (
-                            <p className="ms-empty">No liabilities — debt-free! 🎉</p>
                         )}
+                    </RevealSection>
+
+                    {/* Income vs Legacy Assets — Hero Stat */}
+                    <RevealSection className="ms-hero-block" delay={200}>
+                        <div className="ms-hero-number" style={{ color: INCOME_COLOR, fontSize: 'clamp(3rem, 6vw, 4.5rem)' }}>
+                            {Math.round(assetClassification.incomePercent)}%
+                        </div>
+                        <p className="ms-hero-label">of your wealth consists of Income Assets</p>
+
+                        {/* Unified Donut */}
+                        {assetClassification.grandTotal > 0 && (
+                            <div className="ms-donut-unified">
+                                <div className="ms-donut-chart-large">
+                                    <ResponsiveContainer width={220} height={220}>
+                                        <PieChart>
+                                            <Pie
+                                                data={incomeVsLegacyData}
+                                                cx="50%"
+                                                cy="50%"
+                                                innerRadius={75}
+                                                outerRadius={105}
+                                                paddingAngle={2}
+                                                dataKey="value"
+                                                stroke="none"
+                                                startAngle={90}
+                                                endAngle={-270}
+                                            >
+                                                {incomeVsLegacyData.map((entry, i) => (
+                                                    <Cell key={i} fill={entry.name === 'Income Assets' ? INCOME_COLOR : LEGACY_COLOR} />
+                                                ))}
+                                            </Pie>
+                                        </PieChart>
+                                    </ResponsiveContainer>
+                                    <div className="ms-donut-center">
+                                        <span className="ms-donut-pct" style={{ fontSize: '1.2rem' }}>{formatCompact(assetClassification.grandTotal)}</span>
+                                        <span className="ms-donut-sub">Total</span>
+                                    </div>
+                                </div>
+
+                                <div className="ms-donut-legend-unified">
+                                    <div className="ms-donut-legend-card">
+                                        <div className="ms-donut-legend-header">
+                                            <span className="ms-donut-legend-dot" style={{ background: INCOME_COLOR }} />
+                                            <h4>Income Assets</h4>
+                                            <span className="ms-donut-legend-pct" style={{ color: INCOME_COLOR }}>{Math.round(assetClassification.incomePercent)}%</span>
+                                        </div>
+                                        <p className="ms-donut-desc">Assets delivering predictable cash — Mutual Funds, Equity, FDs, Retirement Accounts, Bank Savings</p>
+                                        {incomeVsLegacyDetails.incomeItems.length > 0 && (
+                                            <div className="ms-asset-formation-list">
+                                                <div className="ms-asset-formation-title">
+                                                    Formed by ({formatCurrency(assetClassification.incomeTotal)}):
+                                                </div>
+                                                {incomeVsLegacyDetails.incomeItems.map((item, idx) => (
+                                                    <div key={idx} className="ms-asset-formation-row">
+                                                        <span>{item.name}</span>
+                                                        <span className="ms-asset-formation-val">
+                                                            {formatCurrency(item.value)} ({item.percentage}%)
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="ms-donut-legend-card">
+                                        <div className="ms-donut-legend-header">
+                                            <span className="ms-donut-legend-dot" style={{ background: LEGACY_COLOR }} />
+                                            <h4>Legacy Assets</h4>
+                                            <span className="ms-donut-legend-pct" style={{ color: LEGACY_COLOR }}>{Math.round(assetClassification.legacyPercent)}%</span>
+                                        </div>
+                                        <p className="ms-donut-desc">Assets that pass to next generations — Residential Property, Land, Gold, Vehicles</p>
+                                        {incomeVsLegacyDetails.legacyItems.length > 0 && (
+                                            <div className="ms-asset-formation-list">
+                                                <div className="ms-asset-formation-title">
+                                                    Formed by ({formatCurrency(assetClassification.legacyTotal)}):
+                                                </div>
+                                                {incomeVsLegacyDetails.legacyItems.map((item, idx) => (
+                                                    <div key={idx} className="ms-asset-formation-row">
+                                                        <span>{item.name}</span>
+                                                        <span className="ms-asset-formation-val">
+                                                            {formatCurrency(item.value)} ({item.percentage}%)
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </RevealSection>
+
+                    {/* THE PROBLEM — Insight Callout */}
+                    {assetClassification.grandTotal > 0 && assetClassification.legacyPercent > 50 && (
+                        <RevealSection className="ms-problem-callout" delay={300}>
+                            <div className="ms-problem-icon">
+                                <AlertTriangle size={28} />
+                            </div>
+                            <div className="ms-problem-content">
+                                <h3 className="ms-problem-title">Your lake is frozen.</h3>
+                                <p className="ms-problem-text">
+                                    Most of what you own — your home, gold, land — can't be sold or reinvested without disrupting your life. Only about <strong>{fractionalPhrase}</strong> of your net worth is actually working for you, growing and generating income. To build long-term financial freedom, focus new savings toward income-generating assets like mutual funds, equity, and retirement accounts.
+                                </p>
+                            </div>
+                        </RevealSection>
+                    )}
+
+                    {assetClassification.grandTotal > 0 && assetClassification.legacyPercent <= 50 && (
+                        <RevealSection className="ms-problem-callout ms-healthy-callout" delay={300}>
+                            <div className="ms-problem-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
+                                <TrendingUp size={28} />
+                            </div>
+                            <div className="ms-problem-content">
+                                <h3 className="ms-problem-title" style={{ color: '#10B981' }}>Your wealth is working for you.</h3>
+                                <p className="ms-problem-text">
+                                    <strong>{Math.round(assetClassification.incomePercent)}%</strong> of your wealth is in <strong>Income Assets</strong> — 
+                                    investments that actively grow and compound. This is a healthy portfolio balance. Continue building 
+                                    wealth through systematic investments to maintain this momentum.
+                                </p>
+                            </div>
+                        </RevealSection>
+                    )}
+
+                    {/* Standard Balance Sheet — Liabilities (Left) & Assets (Right) */}
+                    <RevealSection className="ms-balance-sheet" delay={300}>
+                        <div className="ms-balance-col">
+                            <div className="ms-balance-header">
+                                <Banknote size={20} style={{ color: '#EF4444' }} />
+                                <h3>Liabilities</h3>
+                                <span className="ms-balance-total" style={{ color: '#EF4444' }}>{formatCurrency(assetResults.totalLiabilities)}</span>
+                            </div>
+                            <div className="ms-balance-items">
+                                {liabilityBreakdown.map((item, idx) => (
+                                    <div className="ms-balance-row" key={idx}>
+                                        <div className="ms-balance-row-top">
+                                            <span className="ms-balance-name">
+                                                <span className="ms-dot" style={{ background: '#EF4444' }} />
+                                                {item.name}
+                                            </span>
+                                            <span className="ms-balance-pct">{item.percentage}%</span>
+                                        </div>
+                                        <div className="ms-balance-bar-track">
+                                            <div className="ms-balance-bar-fill" style={{ width: `${item.percentage}%`, background: '#EF4444' }} />
+                                        </div>
+                                        <span className="ms-balance-amount">{formatCurrency(item.value)}</span>
+                                    </div>
+                                ))}
+                                {liabilityBreakdown.length === 0 && (
+                                    <p className="ms-empty">No liabilities — debt-free! 🎉</p>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="ms-balance-col">
+                            <div className="ms-balance-header">
+                                <Layers size={20} style={{ color: '#10B981' }} />
+                                <h3>Assets</h3>
+                                <span className="ms-balance-total">{formatCurrency(assetResults.totalAssets)}</span>
+                            </div>
+                            <div className="ms-balance-items">
+                                {assetBreakdown.map((item, idx) => (
+                                    <div className="ms-balance-row" key={idx}>
+                                        <div className="ms-balance-row-top">
+                                            <span className="ms-balance-name">
+                                                <span className="ms-dot" style={{ background: item.color }} />
+                                                {item.name}
+                                            </span>
+                                            <span className="ms-balance-pct">{item.percentage}%</span>
+                                        </div>
+                                        <div className="ms-balance-bar-track">
+                                            <div className="ms-balance-bar-fill" style={{ width: `${item.percentage}%`, background: item.color }} />
+                                        </div>
+                                        <span className="ms-balance-amount">{formatCurrency(item.value)}</span>
+                                    </div>
+                                ))}
+                                {assetBreakdown.length === 0 && (
+                                    <p className="ms-empty">No assets recorded yet.</p>
+                                )}
+                            </div>
+                        </div>
+                    </RevealSection>
+                </div>
+            )}
+
+            {/* Breakdown Modal for THE RIVER Stat Cards */}
+            {activeModalCard && (
+                <div
+                    className="ms-modal-backdrop"
+                    onClick={() => setSelectedRiverCard(null)}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="ms-modal-title"
+                >
+                    <div className="ms-modal-card" onClick={(e) => e.stopPropagation()}>
+                        <div className="ms-modal-header">
+                            <div className="ms-modal-title-wrap">
+                                <span className="ms-stat-icon" style={{ color: activeModalCard.color }}>
+                                    {activeModalCard.icon}
+                                </span>
+                                <div>
+                                    <h3 id="ms-modal-title" className="ms-modal-title">{activeModalCard.label}</h3>
+                                    <p className="ms-modal-subtitle">
+                                        Total: <strong>{formatCurrency(activeModalCard.value)}</strong> / month
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                className="ms-modal-close"
+                                onClick={() => setSelectedRiverCard(null)}
+                                aria-label="Close breakdown"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="ms-modal-body">
+                            {activeModalCard.items.length > 0 ? (
+                                <ul className="ms-modal-list">
+                                    {activeModalCard.items.map((item, idx) => (
+                                        <li key={idx} className="ms-modal-list-item">
+                                            <span className="ms-modal-item-name">{item.name}</span>
+                                            <span className="ms-modal-item-val">{formatCurrency(item.value)}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : (
+                                <p className="ms-empty">{activeModalCard.emptyText}</p>
+                            )}
+                        </div>
                     </div>
                 </div>
-            </RevealSection>
+            )}
 
 
 
@@ -736,7 +935,8 @@ const MoneyStorySection = () => {
                     height: 48px;
                     width: 100%;
                     border-radius: 12px;
-                    overflow: hidden;
+                    overflow: visible;
+                    position: relative;
                     margin-bottom: 1.5rem;
                     background: #f1f5f9;
                 }
@@ -745,7 +945,55 @@ const MoneyStorySection = () => {
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    transition: width 1s cubic-bezier(0.16, 1, 0.3, 1);
+                    position: relative;
+                    cursor: pointer;
+                    outline: none;
+                    transition: width 1s cubic-bezier(0.16, 1, 0.3, 1), filter 0.15s ease;
+                }
+                .ms-flow-strip-segment:hover,
+                .ms-flow-strip-segment:focus-visible {
+                    filter: brightness(1.06);
+                }
+                .ms-flow-strip-segment.ms-seg-first {
+                    border-top-left-radius: 12px;
+                    border-bottom-left-radius: 12px;
+                }
+                .ms-flow-strip-segment.ms-seg-last {
+                    border-top-right-radius: 12px;
+                    border-bottom-right-radius: 12px;
+                }
+                .ms-flow-tooltip {
+                    position: absolute;
+                    bottom: calc(100% + 10px);
+                    left: 50%;
+                    transform: translateX(-50%);
+                    background: #0f172a;
+                    color: #ffffff;
+                    padding: 0.5rem 0.8rem;
+                    border-radius: 8px;
+                    font-size: 0.82rem;
+                    white-space: nowrap;
+                    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.2);
+                    display: flex;
+                    align-items: center;
+                    gap: 0.45rem;
+                    z-index: 20;
+                    pointer-events: none;
+                }
+                .ms-flow-tooltip::after {
+                    content: '';
+                    position: absolute;
+                    top: 100%;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    border: 6px solid transparent;
+                    border-top-color: #0f172a;
+                }
+                .ms-flow-tooltip-dot {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 50%;
+                    flex-shrink: 0;
                 }
                 .ms-flow-strip-label {
                     color: #fff;
@@ -1021,8 +1269,226 @@ const MoneyStorySection = () => {
                     color: #065F46;
                 }
 
+                /* ── Section Tabs ── */
+                .ms-tabs-wrapper {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 1rem;
+                    max-width: 960px;
+                    margin: 0 auto 1.5rem;
+                    padding: 0 2rem;
+                }
+                .ms-tab-btn {
+                    display: flex;
+                    align-items: flex-start;
+                    gap: 0.9rem;
+                    padding: 1.15rem 1.25rem;
+                    border-radius: 14px;
+                    border: 1.5px solid #e2e8f0;
+                    background: #f8fafc;
+                    text-align: left;
+                    cursor: pointer;
+                    transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+                }
+                .ms-tab-btn:hover {
+                    border-color: #cbd5e1;
+                    background: #ffffff;
+                    transform: translateY(-1px);
+                }
+                .ms-tab-btn.active {
+                    border-color: var(--color-1, #00A9F2);
+                    background: #ffffff;
+                    box-shadow: 0 8px 24px rgba(0, 169, 242, 0.12);
+                }
+                .ms-tab-icon {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 10px;
+                    background: #f1f5f9;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    flex-shrink: 0;
+                }
+                .ms-tab-btn.active .ms-tab-icon {
+                    background: rgba(0, 169, 242, 0.08);
+                }
+                .ms-tab-text {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 0.25rem;
+                }
+                .ms-tab-title {
+                    font-size: 0.95rem;
+                    font-weight: 700;
+                    color: var(--text-main);
+                }
+                .ms-tab-desc {
+                    font-size: 0.82rem;
+                    color: var(--text-muted);
+                    line-height: 1.4;
+                }
+
+                /* ── Clickable Stat Cards & Modal ── */
+                .ms-stat-card-btn {
+                    border: none;
+                    border-right: 1px solid #f1f5f9;
+                    background: transparent;
+                    text-align: left;
+                    cursor: pointer;
+                    font-family: inherit;
+                    transition: background 0.15s ease, transform 0.15s ease;
+                }
+                .ms-stat-card-btn:hover,
+                .ms-stat-card-btn:focus-visible {
+                    background: #f8fafc;
+                    outline: none;
+                }
+                .ms-stat-cta {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.2rem;
+                    font-size: 0.72rem;
+                    font-weight: 600;
+                    color: var(--color-1, #00A9F2);
+                    margin-top: 0.2rem;
+                }
+                .ms-modal-backdrop {
+                    position: fixed;
+                    inset: 0;
+                    background: rgba(15, 23, 42, 0.5);
+                    backdrop-filter: blur(2px);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 1rem;
+                    z-index: 1000;
+                }
+                .ms-modal-card {
+                    width: 100%;
+                    max-width: 480px;
+                    max-height: 80vh;
+                    background: #ffffff;
+                    border-radius: 16px;
+                    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+                    display: flex;
+                    flex-direction: column;
+                    overflow: hidden;
+                }
+                .ms-modal-header {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 1rem;
+                    padding: 1.25rem 1.5rem;
+                    border-bottom: 1px solid #f1f5f9;
+                }
+                .ms-modal-title-wrap {
+                    display: flex;
+                    align-items: center;
+                    gap: 0.85rem;
+                }
+                .ms-modal-title {
+                    margin: 0;
+                    font-size: 1.05rem;
+                    font-weight: 700;
+                    color: var(--text-main);
+                }
+                .ms-modal-subtitle {
+                    margin: 0.15rem 0 0;
+                    font-size: 0.85rem;
+                    color: var(--text-muted);
+                }
+                .ms-modal-close {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 8px;
+                    border: 1px solid #e2e8f0;
+                    background: #ffffff;
+                    color: var(--text-muted);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    cursor: pointer;
+                }
+                .ms-modal-close:hover {
+                    background: #f8fafc;
+                    color: var(--text-main);
+                }
+                .ms-modal-body {
+                    padding: 1rem 1.5rem 1.5rem;
+                    overflow-y: auto;
+                }
+                .ms-modal-list {
+                    list-style: none;
+                    margin: 0;
+                    padding: 0;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 0.65rem;
+                }
+                .ms-modal-list-item {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 1rem;
+                    padding: 0.7rem 0.9rem;
+                    border-radius: 10px;
+                    background: #f8fafc;
+                    border: 1px solid #f1f5f9;
+                }
+                .ms-modal-item-name {
+                    font-size: 0.9rem;
+                    font-weight: 500;
+                    color: var(--text-main);
+                }
+                .ms-modal-item-val {
+                    font-size: 0.92rem;
+                    font-weight: 700;
+                    color: var(--text-main);
+                    white-space: nowrap;
+                }
+
+                /* ── Asset Formation Breakdown ── */
+                .ms-asset-formation-list {
+                    margin-top: 0.6rem;
+                    padding: 0.7rem 0.85rem;
+                    border-radius: 10px;
+                    background: #f8fafc;
+                    border: 1px solid #f1f5f9;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 0.35rem;
+                    text-align: left;
+                }
+                .ms-asset-formation-title {
+                    font-size: 0.74rem;
+                    font-weight: 700;
+                    text-transform: uppercase;
+                    letter-spacing: 0.04em;
+                    color: var(--text-muted);
+                    margin-bottom: 0.15rem;
+                }
+                .ms-asset-formation-row {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 0.75rem;
+                    font-size: 0.82rem;
+                    color: var(--text-main);
+                }
+                .ms-asset-formation-val {
+                    font-weight: 600;
+                    color: var(--text-main);
+                    white-space: nowrap;
+                }
+
                 /* ── Responsive ── */
                 @media (max-width: 768px) {
+                    .ms-tabs-wrapper {
+                        grid-template-columns: 1fr;
+                        padding: 0 1rem;
+                    }
                     .ms-stat-strip {
                         grid-template-columns: repeat(2, 1fr);
                     }

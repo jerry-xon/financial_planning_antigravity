@@ -1,8 +1,6 @@
 import React, { useMemo, useEffect, useState, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { Shield, ShieldAlert, ShieldCheck, AlertTriangle, AlertOctagon, Umbrella, Wallet, Clock, TrendingDown, CheckCircle2, ArrowRight, Info, Target, Heart } from 'lucide-react';
+import { Shield, ShieldAlert, ShieldCheck, AlertTriangle, AlertOctagon, Umbrella, Wallet, Clock, TrendingDown, CheckCircle2, ArrowRight, ArrowLeft, Target, Heart, Calculator } from 'lucide-react';
 import { useFinancialPlan } from '../../contexts/FinancialPlanContext';
-import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency } from '../CashFlowModule/CashFlowLogic';
 import {
     calculateProtectionData,
@@ -12,20 +10,31 @@ import {
     formatCompactSN
 } from './SafetyNetLogic';
 import { getEmergencyFundAmount } from '../DetailedFlow/wealthDetailSync';
-import { buildSafetyNetSignals } from '../../recommendationRegistry/adapters/safetyNetAdapter';
-import { useRecommendationStore } from '../../recommendationOrchestration';
-import { RecommendationList, toPresentationModels } from '../../recommendationPresentation';
-import { useLaunchRecommendationAction, useFinancialWorkspace } from '../FinancialWorkspace/FinancialWorkspaceContext';
 import { getInsuranceMonthlyTotal } from '../DetailedFlow/insuranceDetailSync';
 import DetailedHubCTA from '../DetailedHub/DetailedHubCTA';
-import { useNavigate } from 'react-router-dom';
-import CommercialCtaButton from '../CommercialCta/CommercialCtaButton';
-import { ChevronDown as ChevronDownIcon, ChevronUp as ChevronUpIcon } from 'lucide-react';
 
-// Scope the orchestration store to this report so incomplete (safety-net-only)
-// signals never surface unrelated recommendations. Module-level constant keeps a
-// stable reference across renders.
-const SAFETY_NET_REPORTS = ['safety_net'];
+const SAFETY_NET_TABS = [
+    {
+        id: 'protection',
+        title: 'LONG-TERM SECURITY — Protection',
+        desc: 'Life cover adequacy & term insurance gap for self and spouse',
+    },
+    {
+        id: 'contingency',
+        title: 'SHORT-TERM SURVIVAL — Contingency',
+        desc: 'Emergency runway in months & immediate reserve gap',
+    },
+    {
+        id: 'whatif',
+        title: 'CRISIS SCENARIO — What If?',
+        desc: 'How your family’s finances unfold stage by stage',
+    },
+    {
+        id: 'medical',
+        title: 'HEALTH PROTECTION — Medical Security',
+        desc: 'Medical cover adequacy against hospitalization costs',
+    },
+];
 
 /* ─────────────── Animated Counter ─────────────── */
 const AnimatedCounter = ({ value, prefix = '', suffix = '', duration = 1500, decimals = 0 }) => {
@@ -257,7 +266,6 @@ const StageIcon = ({ icon, color }) => {
    MAIN COMPONENT
    ════════════════════════════════════════════════════════════ */
 const SafetyNetSection = () => {
-    const { user } = useAuth();
     const {
         familyMembers,
         expenseCategories,
@@ -301,131 +309,31 @@ const SafetyNetSection = () => {
         [summaryHealthCover, hasHealthInsurance, familyMembers, policies]
     );
 
-    const navigate = useNavigate();
     const [timelineFocus, setTimelineFocus] = useState('self');
     const [selectedProtectionMember, setSelectedProtectionMember] = useState('self');
-    const [expandedCards, setExpandedCards] = useState({});
-    const [activeSection, setActiveSection] = useState('protection');
+    const [activeTab, setActiveTab] = useState('protection');
     const containerRef = useRef(null);
-    const [mobileNavBounds, setMobileNavBounds] = useState({ left: 0, width: 0 });
-    const { state: workspaceState } = useFinancialWorkspace();
-    const { workspaceFocus, activeSummaryReportId } = workspaceState || {};
-    const isActiveReport = workspaceFocus === 'summary' && activeSummaryReportId === 'safety_net';
+    const tabTopRef = useRef(null);
 
-    useEffect(() => {
-        const sections = [
-            { id: 'sec-protection', key: 'protection' },
-            { id: 'sec-contingency', key: 'contingency' },
-            { id: 'sec-whatif', key: 'whatif' },
-            { id: 'sec-medical', key: 'medical' },
-            { id: 'sec-nextsteps', key: 'nextsteps' },
-        ];
-
-        const handleScroll = () => {
-            let currentSection = 'protection';
-            let closestTop = -Infinity;
-
-            for (const section of sections) {
-                const el = document.getElementById(section.id);
-                if (el) {
-                    const rect = el.getBoundingClientRect();
-                    if (rect.top <= 220 && rect.top > closestTop) {
-                        closestTop = rect.top;
-                        currentSection = section.key;
-                    }
-                }
-            }
-            setActiveSection(currentSection);
-        };
-
-        window.addEventListener('scroll', handleScroll, true);
-        return () => window.removeEventListener('scroll', handleScroll, true);
-    }, []);
-
-    // Track the container's screen position for mobile portal centering
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el) return;
-        const update = () => {
-            const rect = el.getBoundingClientRect();
-            setMobileNavBounds(prev => {
-                if (Math.abs(prev.left - rect.left) < 1 && Math.abs(prev.width - rect.width) < 1) return prev;
-                return { left: rect.left, width: rect.width };
+    const handleTabSelect = (tabId, scrollToTop = false) => {
+        setActiveTab(tabId);
+        if (scrollToTop && tabTopRef.current) {
+            requestAnimationFrame(() => {
+                tabTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             });
-        };
-        update();
-        const ro = new ResizeObserver(update);
-        ro.observe(el);
-        window.addEventListener('scroll', update, true);
-        window.addEventListener('resize', update);
-        return () => { ro.disconnect(); window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); };
-    }, []);
-
-    const scrollToSection = (id) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-
-        const offset = 150;
-
-        // 1. Scroll window to target position
-        const y = el.getBoundingClientRect().top + window.pageYOffset - offset;
-        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
-
-        // 2. Scroll any potentially scrolling layout containers
-        const containers = [
-            el.closest('.fw-workspace-content'),
-            document.querySelector('.fw-workspace-content'),
-            el.closest('.fw-workspace-pane'),
-            document.querySelector('.fw-workspace-pane'),
-            el.closest('.fw-main'),
-            document.querySelector('.fw-main')
-        ];
-
-        for (const container of containers) {
-            if (container) {
-                const containerRect = container.getBoundingClientRect();
-                const elRect = el.getBoundingClientRect();
-                const targetScrollTop = container.scrollTop + (elRect.top - containerRect.top) - offset;
-                container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
-            }
         }
     };
-    
+
     const activeProtection = useMemo(() => {
         return (selectedProtectionMember === 'spouse' && protectionData.spouse) 
             ? protectionData.spouse 
             : protectionData.self;
     }, [selectedProtectionMember, protectionData]);
 
-
     const crisisTimeline = useMemo(
         () => buildCrisisTimeline(contingencyData, protectionData, timelineFocus),
         [contingencyData, protectionData, timelineFocus]
     );
-
-    // The Orchestration Engine owns trigger evaluation, deduplication, ordering,
-    // lifecycle and CTA resolution. This report only requests active instances
-    // and renders them through the Recommendation Presentation System.
-    const recommendationSignals = useMemo(
-        () => buildSafetyNetSignals({ protectionData, contingencyData, healthData }),
-        [protectionData, contingencyData, healthData]
-    );
-    const recommendationStore = useRecommendationStore(recommendationSignals, {
-        reports: SAFETY_NET_REPORTS,
-    });
-    const recoveryRecommendations = recommendationStore.getByReport('safety_net');
-    const resolvedModels = useMemo(() => {
-        const mapped = toPresentationModels(recoveryRecommendations);
-        return mapped.map(m => {
-            const contactAction = m.secondaryActions?.find(a => a.kind === 'commercial_cta');
-            return {
-                ...m,
-                contactAction,
-                secondaryActions: [] // remove from individual cards
-            };
-        });
-    }, [recoveryRecommendations]);
-    const launchRecommendationAction = useLaunchRecommendationAction();
 
     const selfMember = familyMembers.find(m => m.relation?.toLowerCase() === 'self');
     const spouseMember = familyMembers.find(m => m.relation?.toLowerCase() === 'spouse');
@@ -435,175 +343,41 @@ const SafetyNetSection = () => {
 
     const hasAnyGap = protectionData.hasGap || contingencyData.gap > 0 || healthData.hasGap;
 
-    const lifeModels = useMemo(() => resolvedModels.filter(m => m.id === 'protection.lifeGap' || m.id === 'protection.lifeGapSpouse'), [resolvedModels]);
-    const contingencyModels = useMemo(() => resolvedModels.filter(m => m.id.startsWith('contingency.')), [resolvedModels]);
-    const otherModels = useMemo(() => resolvedModels.filter(m => m.id !== 'protection.lifeGap' && m.id !== 'protection.lifeGapSpouse' && !m.id.startsWith('contingency.')), [resolvedModels]);
+    const renderTabFooterNav = (tabId) => {
+        const idx = SAFETY_NET_TABS.findIndex((t) => t.id === tabId);
+        const prevTab = idx > 0 ? SAFETY_NET_TABS[idx - 1] : null;
+        const nextTab = idx < SAFETY_NET_TABS.length - 1 ? SAFETY_NET_TABS[idx + 1] : null;
 
-    const getProgress = (id) => {
-        if (id === 'protection.lifeGap') {
-            const need = protectionData.self?.need || 0;
-            const coverage = protectionData.self?.coverage || 0;
-            return need > 0 ? (coverage / need) * 100 : 0;
-        }
-        if (id === 'protection.lifeGapSpouse') {
-            const need = protectionData.spouse?.need || 0;
-            const coverage = protectionData.spouse?.coverage || 0;
-            return need > 0 ? (coverage / need) * 100 : 0;
-        }
-        if (id === 'contingency.runwayShortfall') {
-            const need = contingencyData.emergencyFundNeeded || 0;
-            const coverage = contingencyData.emergencyFundHave || 0;
-            return need > 0 ? (coverage / need) * 100 : 0;
-        }
-        if (id === 'protection.healthGap') {
-            const need = healthData.minimumRequired || 0;
-            const coverage = healthData.coverageHave || 0;
-            return need > 0 ? (coverage / need) * 100 : 0;
-        }
-        return 0;
-    };
-
-    const handleCardActionClick = (model, action) => {
-        if (model.id === 'protection.lifeGap' || model.id === 'protection.lifeGapSpouse') {
-            navigate('/financial-workspace/full_profile?openSub=insurance');
-        } else if (model.id.startsWith('contingency.')) {
-            navigate('/financial-workspace/full_profile?openSub=assets');
-        } else if (action && launchRecommendationAction) {
-            launchRecommendationAction({
-                id: action.id,
-                kind: action.kind,
-                label: action.label,
-                cta: action.cta
-            });
-        }
-    };
-
-    const renderCustomRecCard = (model, accentColor, bgOverlay) => {
-        const progress = Math.min(100, Math.max(0, getProgress(model.id)));
-        const isExpanded = expandedCards[model.id] || false;
-        
         return (
-            <article 
-                key={model.id}
-                className="rec-card"
-                style={{ 
-                    '--rec-accent': accentColor, 
-                    background: '#ffffff',
-                    border: `1px solid ${accentColor}30`, 
-                    borderRadius: '12px',
-                    padding: '1.25rem',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.75rem',
-                    position: 'relative'
-                }}
-            >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <h5 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>{model.title}</h5>
-                    <span style={{ 
-                        fontSize: '0.75rem', 
-                        fontWeight: 600, 
-                        color: accentColor, 
-                        background: bgOverlay, 
-                        padding: '2px 8px', 
-                        borderRadius: '12px' 
-                    }}>
-                        {model.severityStyle?.label || 'Action Required'}
-                    </span>
-                </div>
-                
-                <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    {model.summary}
-                </p>
+            <div className="sn-tab-footer-nav">
+                {prevTab ? (
+                    <button
+                        type="button"
+                        className="sn-tab-footer-btn"
+                        onClick={() => handleTabSelect(prevTab.id, true)}
+                    >
+                        <ArrowLeft size={16} />
+                        <span>
+                            <small>Previous</small>
+                            <strong>{prevTab.title}</strong>
+                        </span>
+                    </button>
+                ) : <div />}
 
-                {/* Progress bar */}
-                <div style={{ marginTop: '0.5rem', marginBottom: '0.5rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                        <span>Coverage Met</span>
-                        <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{Math.round(progress)}%</span>
-                    </div>
-                    <div style={{ height: '6px', background: 'rgba(0,0,0,0.05)', borderRadius: '3px', overflow: 'hidden' }}>
-                        <div style={{ height: '100%', width: `${progress}%`, background: accentColor, borderRadius: '3px', transition: 'width 1s' }} />
-                    </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
-                    {model.primaryActions?.map((act, i) => (
-                        <button
-                            key={i}
-                            type="button"
-                            onClick={() => handleCardActionClick(model, act)}
-                            style={{
-                                padding: '8px 16px',
-                                borderRadius: '6px',
-                                background: accentColor,
-                                color: '#ffffff',
-                                border: 'none',
-                                fontWeight: 600,
-                                fontSize: '0.8rem',
-                                cursor: 'pointer',
-                                transition: 'opacity 0.2s'
-                            }}
-                            onMouseOver={e => e.currentTarget.style.opacity = 0.9}
-                            onMouseOut={e => e.currentTarget.style.opacity = 1}
-                        >
-                            {act.label}
-                        </button>
-                    ))}
-                    
-                    {Boolean(model.description || model.businessMeaning) && (
-                        <button
-                            type="button"
-                            onClick={() => setExpandedCards(prev => ({ ...prev, [model.id]: !isExpanded }))}
-                            style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--text-muted)',
-                                fontSize: '0.8rem',
-                                fontWeight: 500,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                cursor: 'pointer'
-                            }}
-                        >
-                            {isExpanded ? (
-                                <>Hide Details <ChevronUpIcon size={14} /></>
-                            ) : (
-                                <>View Details <ChevronDownIcon size={14} /></>
-                            )}
-                        </button>
-                    )}
-                </div>
-
-                {isExpanded && (
-                    <div style={{ 
-                        marginTop: '0.5rem', 
-                        padding: '1rem', 
-                        background: 'var(--background-light, #f8fafc)', 
-                        borderRadius: '8px', 
-                        fontSize: '0.8rem', 
-                        color: 'var(--text-muted)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '0.5rem',
-                        lineHeight: 1.5
-                    }}>
-                        {model.businessMeaning && (
-                            <div>
-                                <strong style={{ color: 'var(--text-main)', display: 'block', marginBottom: '2px' }}>Why this matters:</strong>
-                                {model.businessMeaning}
-                            </div>
-                        )}
-                        {model.description && (
-                            <div>
-                                {model.description}
-                            </div>
-                        )}
-                    </div>
-                )}
-            </article>
+                {nextTab ? (
+                    <button
+                        type="button"
+                        className="sn-tab-footer-btn sn-tab-footer-btn--next"
+                        onClick={() => handleTabSelect(nextTab.id, true)}
+                    >
+                        <span>
+                            <small>Next</small>
+                            <strong>{nextTab.title}</strong>
+                        </span>
+                        <ArrowRight size={16} />
+                    </button>
+                ) : <div />}
+            </div>
         );
     };
 
@@ -658,674 +432,664 @@ const SafetyNetSection = () => {
                 </div>
             )}
 
-            {/* ── Nav Capsules: Portal to body ── */}
-            {isActiveReport && createPortal(
-                <>
-                    <div className="sn-sticky-nav-container sn-nav--desktop-only">
-                        <div className="sn-sticky-nav-bar">
-                            <button onClick={() => scrollToSection('sec-protection')} className={`sn-nav-item ${activeSection === 'protection' ? 'sn-nav-item--active' : ''}`}>Protection</button>
-                            <button onClick={() => scrollToSection('sec-contingency')} className={`sn-nav-item ${activeSection === 'contingency' ? 'sn-nav-item--active' : ''}`}>Contingency</button>
-                            <button onClick={() => scrollToSection('sec-whatif')} className={`sn-nav-item ${activeSection === 'whatif' ? 'sn-nav-item--active' : ''}`}>What If?</button>
-                            <button onClick={() => scrollToSection('sec-medical')} className={`sn-nav-item ${activeSection === 'medical' ? 'sn-nav-item--active' : ''}`}>Health</button>
-                            <button onClick={() => scrollToSection('sec-nextsteps')} className={`sn-nav-item ${activeSection === 'nextsteps' ? 'sn-nav-item--active' : ''}`}>Recovery Plan</button>
-                        </div>
-                    </div>
-                    <div className="sn-sticky-nav-container sn-nav--mobile-only">
-                        <div className="sn-sticky-nav-bar">
-                            <button onClick={() => scrollToSection('sec-protection')} className={`sn-nav-item ${activeSection === 'protection' ? 'sn-nav-item--active' : ''}`}>Protection</button>
-                            <button onClick={() => scrollToSection('sec-contingency')} className={`sn-nav-item ${activeSection === 'contingency' ? 'sn-nav-item--active' : ''}`}>Contingency</button>
-                            <button onClick={() => scrollToSection('sec-whatif')} className={`sn-nav-item ${activeSection === 'whatif' ? 'sn-nav-item--active' : ''}`}>What If?</button>
-                            <button onClick={() => scrollToSection('sec-medical')} className={`sn-nav-item ${activeSection === 'medical' ? 'sn-nav-item--active' : ''}`}>Health</button>
-                            <button onClick={() => scrollToSection('sec-nextsteps')} className={`sn-nav-item ${activeSection === 'nextsteps' ? 'sn-nav-item--active' : ''}`}>Recovery Plan</button>
-                        </div>
-                    </div>
-                </>,
-                document.body
-            )}
-
             {/* ══════════════════════════════════════════════
-                SECTION 1 — LONG-TERM SECURITY (PROTECTION)
+                SECTION TABS
                ══════════════════════════════════════════════ */}
-            <div id="sec-protection" className="sn-section-divider">
-                <div className="sn-divider-line" />
-                <span className="sn-divider-label">LONG-TERM SECURITY — Protection</span>
-                <div className="sn-divider-line" />
+            <div ref={tabTopRef} className="sn-tabs-wrapper" role="tablist" aria-label="Safety Net Sections">
+                {SAFETY_NET_TABS.map((tab) => {
+                    const isActive = activeTab === tab.id;
+                    return (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            className={`sn-tab-btn ${isActive ? 'active' : ''}`}
+                            onClick={() => handleTabSelect(tab.id, true)}
+                        >
+                            <span className="sn-tab-title">{tab.title}</span>
+                            <span className="sn-tab-desc">{tab.desc}</span>
+                        </button>
+                    );
+                })}
             </div>
 
-            {/* Hero: Coverage Gauge — weakest earning member */}
-            <RevealSection className="sn-hero-block">
-                {protectionData.spouse && (
-                    <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.5rem' }}>
-                        <div style={{ display: 'inline-flex', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '24px', padding: '4px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                            <button
-                                onClick={() => setSelectedProtectionMember('self')}
-                                style={{
-                                    padding: '6px 16px',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 600,
-                                    color: selectedProtectionMember === 'self' ? '#fff' : 'var(--text-main, #334155)',
-                                    background: selectedProtectionMember === 'self' ? 'var(--primary, #6366F1)' : 'transparent',
-                                    border: 'none',
-                                    cursor: 'pointer',
-                                    transition: 'all 0.2s'
-                                }}
-                            >
-                                {selfMemberName}
-                            </button>
-                            <button
-                                onClick={() => setSelectedProtectionMember('spouse')}
-                                style={{
-                                    padding: '6px 16px',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 600,
-                                    color: selectedProtectionMember === 'spouse' ? '#fff' : 'var(--text-main, #334155)',
-                                    background: selectedProtectionMember === 'spouse' ? 'var(--primary, #6366F1)' : 'transparent',
-                                    border: 'none',
-                                    cursor: 'pointer',
-                                    transition: 'all 0.2s'
-                                }}
-                            >
-                                {spouseMemberName}
-                            </button>
-                        </div>
+            {activeTab === 'protection' && (
+                <div key="protection" role="tabpanel" className="sn-tab-panel">
+                    {/* ══════════════════════════════════════════════
+                        SECTION 1 — LONG-TERM SECURITY (PROTECTION)
+                       ══════════════════════════════════════════════ */}
+                    <div id="sec-protection" className="sn-section-divider">
+                        <div className="sn-divider-line" />
+                        <span className="sn-divider-label">LONG-TERM SECURITY — Protection</span>
+                        <div className="sn-divider-line" />
                     </div>
-                )}
-                <CircularGauge percent={activeProtection.coveredPercent} />
-                <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Based on</span>
-                    <span className="sn-member-gap-badge" style={{ background: 'rgba(99, 102, 241, 0.1)', color: '#6366F1' }}>
-                        {activeProtection.name}'s Cover
-                    </span>
-                </div>
-                <div className="sn-hero-gradient-bar" />
-            </RevealSection>
 
-            {activeProtection.isCapped && (
-                <div style={{ display: 'flex', justifyContent: 'center', margin: '0 auto 1.5rem auto', maxWidth: '600px', padding: '0 2rem' }}>
-                    <div style={{ 
-                        display: 'flex', 
-                        alignItems: 'center', 
-                        gap: '8px', 
-                        padding: '0.5rem 1rem', 
-                        background: 'rgba(245, 158, 11, 0.1)', 
-                        border: '1px solid rgba(245, 158, 11, 0.3)', 
-                        borderRadius: '20px', 
-                        fontSize: '0.85rem', 
-                        color: '#b45309',
-                        fontWeight: 600
-                    }}>
-                        <ShieldAlert size={16} />
-                        <span>Capped at {formatCurrency(activeProtection.insurabilityCap)} by income eligibility (need: {formatCurrency(activeProtection.idealCover)}).</span>
-                    </div>
+                    {/* Hero: Self/Spouse toggle + Left Circular Gauge / Right Total Term to Buy */}
+                    <RevealSection className="sn-hero-block">
+                        {protectionData.spouse && (
+                            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.75rem' }}>
+                                <div style={{ display: 'inline-flex', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '24px', padding: '4px', border: '1px solid #e2e8f0' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedProtectionMember('self')}
+                                        style={{
+                                            padding: '6px 16px',
+                                            borderRadius: '20px',
+                                            fontSize: '0.85rem',
+                                            fontWeight: 600,
+                                            color: selectedProtectionMember === 'self' ? '#fff' : 'var(--text-main, #334155)',
+                                            background: selectedProtectionMember === 'self' ? 'var(--primary, #6366F1)' : 'transparent',
+                                            border: 'none',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s'
+                                        }}
+                                    >
+                                        {selfMemberName}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedProtectionMember('spouse')}
+                                        style={{
+                                            padding: '6px 16px',
+                                            borderRadius: '20px',
+                                            fontSize: '0.85rem',
+                                            fontWeight: 600,
+                                            color: selectedProtectionMember === 'spouse' ? '#fff' : 'var(--text-main, #334155)',
+                                            background: selectedProtectionMember === 'spouse' ? 'var(--primary, #6366F1)' : 'transparent',
+                                            border: 'none',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s'
+                                        }}
+                                    >
+                                        {spouseMemberName}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="sn-split-hero">
+                            <div className="sn-split-hero-left">
+                                <CircularGauge percent={activeProtection.coveredPercent} />
+                                <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
+                                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Based on</span>
+                                    <span className="sn-member-gap-badge" style={{ background: 'rgba(99, 102, 241, 0.1)', color: '#6366F1' }}>
+                                        {activeProtection.name}'s Cover
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="sn-split-hero-right">
+                                <span className="sn-split-hero-eyebrow">Total Term to Buy</span>
+                                <div
+                                    className="sn-split-hero-value"
+                                    style={{ color: activeProtection.gap > 0 ? '#EF4444' : '#10B981' }}
+                                >
+                                    {activeProtection.gap > 0 ? formatCurrency(activeProtection.gap) : 'Nil ✓'}
+                                </div>
+                                <p className="sn-split-hero-sub">
+                                    {activeProtection.gap > 0
+                                        ? `Additional life cover needed for ${activeProtection.name}`
+                                        : `${activeProtection.name} is fully covered`}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="sn-hero-gradient-bar" />
+                    </RevealSection>
+
+                    {activeProtection.isCapped && (
+                        <div style={{ display: 'flex', justifyContent: 'center', margin: '0 auto 1.5rem auto', maxWidth: '600px', padding: '0 2rem' }}>
+                            <div style={{ 
+                                display: 'flex', 
+                                alignItems: 'center', 
+                                gap: '8px', 
+                                padding: '0.5rem 1rem', 
+                                background: 'rgba(245, 158, 11, 0.1)', 
+                                border: '1px solid rgba(245, 158, 11, 0.3)', 
+                                borderRadius: '20px', 
+                                fontSize: '0.85rem', 
+                                color: '#b45309',
+                                fontWeight: 600
+                            }}>
+                                <ShieldAlert size={16} />
+                                <span>Capped at {formatCurrency(activeProtection.insurabilityCap)} by income eligibility (need: {formatCurrency(activeProtection.idealCover)}).</span>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Per earning member breakdown */}
+                    <RevealSection
+                        className={`sn-member-gap-grid${protectionData.spouse ? '' : ' sn-member-gap-grid--single'}`}
+                        delay={250}
+                    >
+                        {[protectionData.self, protectionData.spouse].filter(Boolean).map((member) => (
+                            <div
+                                key={member.role}
+                                className="sn-member-gap-card"
+                                style={{
+                                    borderColor: member.isGap ? 'rgba(239, 68, 68, 0.25)' : 'rgba(16, 185, 129, 0.25)',
+                                }}
+                            >
+                                <div className="sn-member-gap-header">
+                                    <div>
+                                        <h3 className="sn-member-gap-title" style={{ color: member.isGap ? '#EF4444' : '#10B981' }}>
+                                            {member.isGap ? <ShieldAlert size={20} /> : <ShieldCheck size={20} />}
+                                            {member.role === 'self' ? 'Self' : 'Spouse'} Protection
+                                        </h3>
+                                        <p className="sn-member-gap-name">{member.name}</p>
+                                    </div>
+                                    <span
+                                        className="sn-member-gap-badge"
+                                        style={{
+                                            background: member.isGap ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                                            color: member.isGap ? '#EF4444' : '#10B981',
+                                        }}
+                                    >
+                                        {member.isGap ? 'Gap Detected' : 'Covered'}
+                                    </span>
+                                </div>
+                                <div className="sn-member-gap-stats">
+                                    <div>
+                                        <span className="sn-member-gap-stat-label">Life Cover</span>
+                                        <span className="sn-member-gap-stat-value">{formatCurrency(member.coverage)}</span>
+                                    </div>
+                                    <div>
+                                        <span className="sn-member-gap-stat-label">Protection Need</span>
+                                        <span className="sn-member-gap-stat-value">{formatCurrency(member.need)}</span>
+                                    </div>
+                                    <div>
+                                        <span className="sn-member-gap-stat-label">Gap</span>
+                                        <span
+                                            className="sn-member-gap-stat-value"
+                                            style={{ color: member.isGap ? '#EF4444' : '#10B981' }}
+                                        >
+                                            {member.isGap ? formatCurrency(member.gap) : 'Nil ✓'}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {(() => {
+                                    if (member.need === 0) {
+                                        return (
+                                            <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', fontSize: '0.8rem', color: '#64748b', fontStyle: 'italic', border: '1px solid #e2e8f0' }}>
+                                                No income-replacement gap identified (non-income contributions like childcare are not quantified).
+                                            </div>
+                                        );
+                                    }
+
+                                    const bd = member.needsBreakdown || { expenses: 0, liabilities: 0 };
+                                    const gross = bd.expenses + bd.liabilities;
+                                    const expPct = gross > 0 ? (bd.expenses / gross) * 100 : 0;
+                                    const liabPct = gross > 0 ? (bd.liabilities / gross) * 100 : 0;
+                                    const covLine = gross > 0 ? Math.min(100, (member.coverage / gross) * 100) : 0;
+                                    
+                                    return (
+                                        <div style={{ marginTop: '0.5rem' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.4rem', fontWeight: 600 }}>
+                                                <span>Gross Need Breakdown</span>
+                                                <span>Cover Line</span>
+                                            </div>
+                                            <div className="sn-member-gap-bar-track" style={{ height: '24px', position: 'relative', background: '#f1f5f9', display: 'flex', borderRadius: '4px', overflow: 'hidden' }}>
+                                                {expPct > 0 && <div style={{ width: `${expPct}%`, background: '#3b82f6', transition: 'width 1s' }} title={`Income Replacement: ${formatCompactSN(bd.expenses)}`} />}
+                                                {liabPct > 0 && <div style={{ width: `${liabPct}%`, background: '#8b5cf6', transition: 'width 1s' }} title={`Loans: ${formatCompactSN(bd.liabilities)}`} />}
+                                                
+                                                <div style={{ 
+                                                    position: 'absolute', 
+                                                    left: `${covLine}%`, 
+                                                    top: -2, bottom: -2, 
+                                                    width: '3px', 
+                                                    background: '#10B981',
+                                                    boxShadow: '0 0 4px rgba(0,0,0,0.3)',
+                                                    zIndex: 10,
+                                                    transition: 'left 1s'
+                                                }} />
+                                            </div>
+                                            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                                <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><div style={{width: 8, height: 8, borderRadius: 2, background: '#3b82f6'}}></div>Income</span>
+                                                <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><div style={{width: 8, height: 8, borderRadius: 2, background: '#8b5cf6'}}></div>Loans</span>
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
+
+                                {member.isCapped && (
+                                    <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '8px', fontSize: '0.8rem', color: '#b45309' }}>
+                                        Capped at {formatCurrency(member.insurabilityCap)} by income eligibility (need: {formatCurrency(member.idealCover)}).
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </RevealSection>
+
+                    {/* Clear Calculation Breakdown (previously in Coverage Required & Total Term to Buy tooltips) */}
+                    <RevealSection className="sn-calc-breakdown-section" delay={280}>
+                        <div className="sn-calc-breakdown-header">
+                            <Calculator size={18} style={{ color: '#6366F1' }} />
+                            <h4>How {activeProtection.name}'s Protection Need &amp; Term to Buy Are Calculated</h4>
+                        </div>
+                        <div className="sn-calc-breakdown-grid">
+                            <div className="sn-calc-box">
+                                <div className="sn-calc-box-title">1. Coverage Required (Gross Protection Need)</div>
+                                <p className="sn-calc-box-subtitle">In case {activeProtection.name} is not with the family:</p>
+                                <div className="sn-calc-rows">
+                                    <div className="sn-calc-row">
+                                        <span>Household expenses + EMI</span>
+                                        <strong>{formatCurrency(activeProtection.needsBreakdown?.continuingExpenses || 0)}/mo</strong>
+                                    </div>
+                                    <div className="sn-calc-row">
+                                        <span>{activeProtection.needsBreakdown?.survivingSpouseName} continuing income (−)</span>
+                                        <strong>{formatCurrency(activeProtection.needsBreakdown?.survivingIncomeMonthly || 0)}/mo</strong>
+                                    </div>
+                                    <div className="sn-calc-row">
+                                        <span>Monthly shortfall ({formatCurrency(activeProtection.needsBreakdown?.continuingExpenses || 0)} − {formatCurrency(activeProtection.needsBreakdown?.survivingIncomeMonthly || 0)})</span>
+                                        <strong>{formatCurrency(activeProtection.needsBreakdown?.monthlyShortfall || 0)}/mo</strong>
+                                    </div>
+                                    <div className="sn-calc-row">
+                                        <span>Estimated HLV Need ({formatCurrency(activeProtection.needsBreakdown?.monthlyShortfall || 0)} × 12 × {activeProtection.needsBreakdown?.multiplier}x)</span>
+                                        <strong>{formatCurrency(activeProtection.hlv || 0)}</strong>
+                                    </div>
+                                    <div className="sn-calc-row">
+                                        <span>Financial liabilities (+)</span>
+                                        <strong>{formatCurrency(activeProtection.needsBreakdown?.liabilities || 0)}</strong>
+                                    </div>
+                                    <div className="sn-calc-row sn-calc-row--total">
+                                        <span>Gross Protection Need</span>
+                                        <strong>{formatCurrency(activeProtection.need || 0)}</strong>
+                                    </div>
+                                    <div className="sn-calc-note">
+                                        Indicative Eligibility Cap: {formatCurrency(activeProtection.insurabilityCap || 0)}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="sn-calc-box">
+                                <div className="sn-calc-box-title">2. Total Term to Buy (Protection Gap)</div>
+                                <p className="sn-calc-box-subtitle">After accounting for existing cover &amp; liquid assets:</p>
+                                <div className="sn-calc-rows">
+                                    <div className="sn-calc-row">
+                                        <span>Gross Protection Need</span>
+                                        <strong>{formatCurrency(activeProtection.need || 0)}</strong>
+                                    </div>
+                                    <div className="sn-calc-row">
+                                        <span>Existing protection (−)</span>
+                                        <strong>{formatCurrency(activeProtection.needsBreakdown?.coverage || 0)}</strong>
+                                    </div>
+                                    <div className="sn-calc-row">
+                                        <span>Financial assets (−)</span>
+                                        <strong>{formatCurrency(activeProtection.needsBreakdown?.liquidAssets || 0)}</strong>
+                                    </div>
+                                    <div className="sn-calc-row sn-calc-row--total" style={{ color: activeProtection.gap > 0 ? '#EF4444' : '#10B981' }}>
+                                        <span>Total Term to Buy (Gap)</span>
+                                        <strong>{activeProtection.gap > 0 ? formatCurrency(activeProtection.gap) : 'Nil ✓'}</strong>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </RevealSection>
+
+                    {/* Coverage Duration Insight */}
+                    <RevealSection className="sn-insight-card" delay={300}>
+                        <div className="sn-insight-icon-wrapper">
+                            <Clock size={24} />
+                        </div>
+                        <div className="sn-insight-content">
+                            <p className="sn-insight-text">
+                                Each of you needs your own cover — {selfMemberName}'s policy protects your family only if something happens to {selfMemberName}, and {spouseMemberName}'s only if something happens to {spouseMemberName}. That's why both gaps matter.
+                            </p>
+                        </div>
+                    </RevealSection>
+
+                    {/* Year Coverage Bar */}
+                    <RevealSection className="sn-year-bar-section" delay={400}>
+                        <h4 className="sn-year-bar-title">Coverage Duration Timeline</h4>
+                        <div className="sn-year-bar-container">
+                            {(() => {
+                                const selfYrs = protectionData.self?.yearsCovered || 0;
+                                const spouseYrs = protectionData.spouse?.yearsCovered || 0;
+                                const maxYears = Math.max(Math.ceil(Math.max(selfYrs, spouseYrs)) + 2, 10);
+                                const markers = [];
+                                for (let i = 0; i <= maxYears; i += Math.max(1, Math.floor(maxYears / 10))) {
+                                    markers.push(i);
+                                }
+
+                                const renderBar = (memberData) => {
+                                    if (!memberData) return null;
+                                    const coveredWidth = Math.min(100, (memberData.yearsCovered / maxYears) * 100);
+                                    return (
+                                        <div style={{ marginBottom: '1rem' }}>
+                                            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
+                                                {memberData.name}'s Cover
+                                            </div>
+                                            <div className="sn-year-bar-track">
+                                                <div
+                                                    className="sn-year-bar-fill"
+                                                    style={{
+                                                        width: `${coveredWidth}%`,
+                                                        background: memberData.yearsCovered >= 15
+                                                            ? 'linear-gradient(90deg, #10B981, #059669)'
+                                                            : memberData.yearsCovered >= 5
+                                                            ? 'linear-gradient(90deg, #F59E0B, #D97706)'
+                                                            : 'linear-gradient(90deg, #EF4444, #DC2626)'
+                                                    }}
+                                                >
+                                                    <span className="sn-year-bar-label">{memberData.yearsCovered} yrs</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                };
+
+                                return (
+                                    <>
+                                        {renderBar(protectionData.self)}
+                                        {renderBar(protectionData.spouse)}
+                                        <div className="sn-year-bar-markers">
+                                            {markers.map(yr => (
+                                                <span key={yr} className="sn-year-marker">{yr}y</span>
+                                            ))}
+                                        </div>
+                                    </>
+                                );
+                            })()}
+                        </div>
+                    </RevealSection>
+
+                    {renderTabFooterNav('protection')}
                 </div>
             )}
 
-            {/* Shared household HLV target */}
-            <RevealSection className="sn-stat-strip-3" delay={200}>
-                <div className="sn-stat-card-glass">
-                    <div className="sn-stat-glass-icon" style={{ background: 'rgba(99, 102, 241, 0.1)', color: '#6366F1' }}>
-                        <Target size={22} />
+            {activeTab === 'contingency' && (
+                <div key="contingency" role="tabpanel" className="sn-tab-panel">
+                    {/* ══════════════════════════════════════════════
+                        SECTION 2 — SHORT-TERM SURVIVAL (CONTINGENCY)
+                       ══════════════════════════════════════════════ */}
+                    <div id="sec-contingency" className="sn-section-divider">
+                        <div className="sn-divider-line" />
+                        <span className="sn-divider-label">SHORT-TERM SURVIVAL — Contingency</span>
+                        <div className="sn-divider-line" />
                     </div>
-                    <span className="sn-stat-glass-label">Coverage Required</span>
-                    <span className="sn-stat-glass-value">{formatCurrency(activeProtection.need)}</span>
-                    <span className="sn-stat-glass-note" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', position: 'relative' }}>
-                        For {activeProtection.name} · Based on income replacement & liabilities
-                        <span className="sn-calc-tooltip-trigger" style={{ cursor: 'pointer', display: 'inline-flex', color: 'var(--text-muted)' }}>
-                            <Info size={14} />
-                            <span className="sn-calc-tooltip-content" style={{ minWidth: '320px', padding: '12px', fontSize: '0.8rem', lineHeight: '1.5' }}>
-                                <strong>In case {activeProtection.name} is not with us / family:</strong>
-                                <span className="sn-calc-line">Household expenses + EMI: {formatCurrency(activeProtection.needsBreakdown?.continuingExpenses || 0)}/month</span>
-                                <span className="sn-calc-line">{activeProtection.needsBreakdown?.survivingSpouseName} continuing income: {formatCurrency(activeProtection.needsBreakdown?.survivingIncomeMonthly || 0)}/month</span>
-                                <span className="sn-calc-line">Monthly shortfall: {formatCurrency(activeProtection.needsBreakdown?.monthlyShortfall || 0)} ({formatCurrency(activeProtection.needsBreakdown?.continuingExpenses || 0)} – {formatCurrency(activeProtection.needsBreakdown?.survivingIncomeMonthly || 0)})</span>
-                                <span className="sn-calc-line">Estimated HLV Need: {formatCurrency(activeProtection.hlv || 0)} ({formatCurrency(activeProtection.needsBreakdown?.monthlyShortfall || 0)} × 12 × {activeProtection.needsBreakdown?.multiplier}x Multiplier)</span>
-                                <span className="sn-calc-line">Financial liabilities (+): {formatCurrency(activeProtection.needsBreakdown?.liabilities || 0)}</span>
-                                <span className="sn-calc-line" style={{ borderTop: '1px solid rgba(255,255,255,0.3)', paddingTop: '6px', marginTop: '6px', fontWeight: 'bold' }}>
-                                    Gross Protection Need: {formatCurrency(activeProtection.need || 0)}
-                                </span>
-                                <span className="sn-calc-line" style={{ fontSize: '0.75rem', color: '#cbd5e1', fontStyle: 'italic', marginTop: '6px' }}>
-                                    Indicative Eligibility Cap: {formatCurrency(activeProtection.insurabilityCap || 0)}
-                                </span>
-                            </span>
-                        </span>
-                    </span>
-                </div>
-                <div className="sn-stat-card-glass">
-                    <div className="sn-stat-glass-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
-                        <ShieldCheck size={22} />
-                    </div>
-                    <span className="sn-stat-glass-label">
-                        {activeProtection.name === selfMemberName ? 'Coverage You Have' : `${activeProtection.name}'s Cover`}
-                    </span>
-                    <span className="sn-stat-glass-value">{formatCurrency(activeProtection.coverage)}</span>
-                    <span className="sn-stat-glass-note">
-                        {activeProtection.name === selfMemberName
-                            ? 'Life cover on you'
-                            : `Payout if ${activeProtection.name} passes away`}
-                    </span>
-                </div>
-                <div className="sn-stat-card-glass" style={{ borderColor: activeProtection.gap > 0 ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.3)' }}>
-                    <div className="sn-stat-glass-icon" style={{ background: activeProtection.gap > 0 ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', color: activeProtection.gap > 0 ? '#EF4444' : '#10B981' }}>
-                        {activeProtection.gap > 0 ? <TrendingDown size={22} /> : <CheckCircle2 size={22} />}
-                    </div>
-                    <span className="sn-stat-glass-label">Total Term to Buy</span>
-                    <span className="sn-stat-glass-value" style={{ color: activeProtection.gap > 0 ? '#EF4444' : '#10B981' }}>
-                        {activeProtection.gap > 0 ? formatCurrency(activeProtection.gap) : 'Nil ✓'}
-                    </span>
-                    <span className="sn-stat-glass-note" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', position: 'relative' }}>
-                        {activeProtection.gap > 0
-                            ? 'Needs immediate attention'
-                            : 'Fully covered'}
-                        <span className="sn-calc-tooltip-trigger" style={{ cursor: 'pointer', display: 'inline-flex', color: 'var(--text-muted)' }}>
-                            <Info size={14} />
-                            <span className="sn-calc-tooltip-content" style={{ minWidth: '320px', padding: '12px', fontSize: '0.8rem', lineHeight: '1.5' }}>
-                                <strong>In case {activeProtection.name} is not with us / family:</strong>
-                                <span className="sn-calc-line">Gross Protection Need: {formatCurrency(activeProtection.need || 0)}</span>
-                                <span className="sn-calc-line">Existing protection (–): {formatCurrency(activeProtection.needsBreakdown?.coverage || 0)}</span>
-                                <span className="sn-calc-line">Financial assets (–): {formatCurrency(activeProtection.needsBreakdown?.liquidAssets || 0)}</span>
-                                <span className="sn-calc-line" style={{ borderTop: '1px solid rgba(255,255,255,0.3)', paddingTop: '6px', marginTop: '6px', fontWeight: 'bold' }}>
-                                    Protection Gap: {formatCurrency(activeProtection.gap || 0)}
-                                </span>
-                            </span>
-                        </span>
-                    </span>
-                </div>
-            </RevealSection>
 
-            {/* Per earning member breakdown */}
-            <RevealSection
-                className={`sn-member-gap-grid${protectionData.spouse ? '' : ' sn-member-gap-grid--single'}`}
-                delay={250}
-            >
-                {[protectionData.self, protectionData.spouse].filter(Boolean).map((member) => (
-                    <div
-                        key={member.role}
-                        className="sn-member-gap-card"
-                        style={{
-                            borderColor: member.isGap ? 'rgba(239, 68, 68, 0.25)' : 'rgba(16, 185, 129, 0.25)',
-                        }}
-                    >
-                        <div className="sn-member-gap-header">
-                            <div>
-                                <h3 className="sn-member-gap-title" style={{ color: member.isGap ? '#EF4444' : '#10B981' }}>
-                                    {member.isGap ? <ShieldAlert size={20} /> : <ShieldCheck size={20} />}
-                                    {member.role === 'self' ? 'Self' : 'Spouse'} Protection
-                                </h3>
-                                <p className="sn-member-gap-name">{member.name}</p>
+                    <RevealSection className="sn-hero-block">
+                        <p className="sn-contingency-question">
+                            For how many months can your family comfortably manage its expenses using the money available today?
+                        </p>
+
+                        <div className="sn-split-hero">
+                            <div className="sn-split-hero-left">
+                                <div className="sn-hero-number" style={{
+                                    color: contingencyData.monthsCoveredByFund >= 6 ? '#10B981'
+                                        : contingencyData.monthsCoveredByFund >= 3 ? '#F59E0B' : '#EF4444',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '8px'
+                                }}>
+                                    <AnimatedCounter
+                                        value={contingencyData.monthsCoveredByFund}
+                                        decimals={1}
+                                    />
+                                    <span className="sn-hero-unit" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                        MONTHS
+                                        <span className="tooltip-wrapper" data-tooltip={`Runway = emergency fund (${formatCurrency(contingencyData.emergencyFundHave)}) ÷ monthly expenses + EMIs (${formatCurrency(contingencyData.monthlyNeed)})`} style={{ cursor: 'help', fontSize: '0.85rem' }}>ⓘ</span>
+                                    </span>
+                                </div>
                             </div>
-                            <span
-                                className="sn-member-gap-badge"
-                                style={{
-                                    background: member.isGap ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)',
-                                    color: member.isGap ? '#EF4444' : '#10B981',
-                                }}
-                            >
-                                {member.isGap ? 'Gap Detected' : 'Covered'}
-                            </span>
-                        </div>
-                        <div className="sn-member-gap-stats">
-                            <div>
-                                <span className="sn-member-gap-stat-label">Life Cover</span>
-                                <span className="sn-member-gap-stat-value">{formatCurrency(member.coverage)}</span>
-                            </div>
-                            <div>
-                                <span className="sn-member-gap-stat-label">Protection Need</span>
-                                <span className="sn-member-gap-stat-value">{formatCurrency(member.need)}</span>
-                            </div>
-                            <div>
-                                <span className="sn-member-gap-stat-label">Gap</span>
-                                <span
-                                    className="sn-member-gap-stat-value"
-                                    style={{ color: member.isGap ? '#EF4444' : '#10B981' }}
+
+                            <div className="sn-split-hero-right">
+                                <span className="sn-split-hero-eyebrow">Gap</span>
+                                <div
+                                    className="sn-split-hero-value"
+                                    style={{ color: contingencyData.gap > 0 ? '#EF4444' : '#10B981' }}
                                 >
-                                    {member.isGap ? formatCurrency(member.gap) : 'Nil ✓'}
-                                </span>
+                                    {contingencyData.gap > 0 ? formatCurrency(contingencyData.gap) : 'Nil ✓'}
+                                </div>
+                                <p className="sn-split-hero-sub">
+                                    {contingencyData.gap > 0 ? 'Needs to be built' : 'Well maintained'}
+                                </p>
                             </div>
                         </div>
 
-                        {(() => {
-                            if (member.need === 0) {
+                        <div className="sn-hero-gradient-bar" />
+                    </RevealSection>
+
+                    {/* Narrative */}
+                    <RevealSection className="sn-narrative-block" delay={200}>
+                        <p className="sn-narrative-text">
+                            Your {formatCurrency(contingencyData.emergencyFundHave)} in reserves covers about {contingencyData.daysCovered} days — beyond that you may need to dip into savings.
+                        </p>
+                    </RevealSection>
+
+                    {/* Contingency Stat Cards */}
+                    <RevealSection className="sn-stat-strip-3" delay={300}>
+                        <div className="sn-stat-card-glass">
+                            <div className="sn-stat-glass-icon" style={{ background: 'rgba(0, 169, 242, 0.1)', color: '#00A9F2' }}>
+                                <Target size={22} />
+                            </div>
+                            <span className="sn-stat-glass-label">Emergency Fund Needed</span>
+                            <span className="sn-stat-glass-value">{formatCurrency(contingencyData.emergencyFundNeeded)}</span>
+                            <span className="sn-stat-glass-note">6 months × {formatCurrency(contingencyData.monthlyNeed)}</span>
+                        </div>
+                        <div className="sn-stat-card-glass">
+                            <div className="sn-stat-glass-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
+                                <Wallet size={22} />
+                            </div>
+                            <span className="sn-stat-glass-label">Emergency Fund Available</span>
+                            <span className="sn-stat-glass-value">{formatCurrency(contingencyData.emergencyFundHave)}</span>
+                            <span className="sn-stat-glass-note">Currently set aside</span>
+                        </div>
+                        <div className="sn-stat-card-glass" style={{ borderColor: contingencyData.gap > 0 ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.3)' }}>
+                            <div className="sn-stat-glass-icon" style={{ background: contingencyData.gap > 0 ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', color: contingencyData.gap > 0 ? '#EF4444' : '#10B981' }}>
+                                {contingencyData.gap > 0 ? <TrendingDown size={22} /> : <CheckCircle2 size={22} />}
+                            </div>
+                            <span className="sn-stat-glass-label">Gap</span>
+                            <span className="sn-stat-glass-value" style={{ color: contingencyData.gap > 0 ? '#EF4444' : '#10B981' }}>
+                                {contingencyData.gap > 0 ? formatCurrency(contingencyData.gap) : 'Nil ✓'}
+                            </span>
+                            <span className="sn-stat-glass-note">{contingencyData.gap > 0 ? 'Needs to be built' : 'Well maintained'}</span>
+                        </div>
+                    </RevealSection>
+
+                    {/* Runway Meter */}
+                    <RevealSection className="sn-runway-section" delay={400}>
+                        <h4 className="sn-runway-title">Emergency Runway — 6 Month Target</h4>
+                        <div className="sn-runway-bar">
+                            {[1, 2, 3, 4, 5, 6].map(month => {
+                                const isCovered = contingencyData.monthsCoveredByFund >= month;
+                                const isPartial = !isCovered && contingencyData.monthsCoveredByFund > month - 1;
+                                const partialWidth = isPartial ? ((contingencyData.monthsCoveredByFund - (month - 1)) * 100) : 0;
+
                                 return (
-                                    <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', fontSize: '0.8rem', color: '#64748b', fontStyle: 'italic', border: '1px solid #e2e8f0' }}>
-                                        No income-replacement gap identified (non-income contributions like childcare are not quantified).
+                                    <div key={month} className="sn-runway-segment">
+                                        <div className={`sn-runway-cell ${isCovered ? 'sn-runway-filled' : ''}`}>
+                                            {isPartial && (
+                                                <div className="sn-runway-partial" style={{ width: `${partialWidth}%` }} />
+                                            )}
+                                        </div>
+                                        <span className="sn-runway-label">M{month}</span>
                                     </div>
                                 );
-                            }
+                            })}
+                        </div>
+                        <div className="sn-runway-legend">
+                            <span className="sn-runway-legend-item">
+                                <span className="sn-runway-dot sn-runway-dot-filled" />
+                                Covered
+                            </span>
+                            <span className="sn-runway-legend-item">
+                                <span className="sn-runway-dot sn-runway-dot-empty" />
+                                Not Covered
+                            </span>
+                        </div>
+                    </RevealSection>
 
-                            const bd = member.needsBreakdown || { expenses: 0, liabilities: 0 };
-                            const gross = bd.expenses + bd.liabilities;
-                            const expPct = gross > 0 ? (bd.expenses / gross) * 100 : 0;
-                            const liabPct = gross > 0 ? (bd.liabilities / gross) * 100 : 0;
-                            const covLine = gross > 0 ? Math.min(100, (member.coverage / gross) * 100) : 0;
-                            
-                            return (
-                                <div style={{ marginTop: '0.5rem' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.4rem', fontWeight: 600 }}>
-                                        <span>Gross Need Breakdown</span>
-                                        <span>Cover Line</span>
-                                    </div>
-                                    <div className="sn-member-gap-bar-track" style={{ height: '24px', position: 'relative', background: '#f1f5f9', display: 'flex', borderRadius: '4px', overflow: 'hidden' }}>
-                                        {expPct > 0 && <div style={{ width: `${expPct}%`, background: '#3b82f6', transition: 'width 1s' }} title={`Income Replacement: ${formatCompactSN(bd.expenses)}`} />}
-                                        {liabPct > 0 && <div style={{ width: `${liabPct}%`, background: '#8b5cf6', transition: 'width 1s' }} title={`Loans: ${formatCompactSN(bd.liabilities)}`} />}
-                                        
-                                        <div style={{ 
-                                            position: 'absolute', 
-                                            left: `${covLine}%`, 
-                                            top: -2, bottom: -2, 
-                                            width: '3px', 
-                                            background: '#10B981',
-                                            boxShadow: '0 0 4px rgba(0,0,0,0.3)',
-                                            zIndex: 10,
-                                            transition: 'left 1s'
-                                        }} />
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><div style={{width: 8, height: 8, borderRadius: 2, background: '#3b82f6'}}></div>Income</span>
-                                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><div style={{width: 8, height: 8, borderRadius: 2, background: '#8b5cf6'}}></div>Loans</span>
-                                    </div>
+                    {renderTabFooterNav('contingency')}
+                </div>
+            )}
+
+            {activeTab === 'whatif' && (
+                <div key="whatif" role="tabpanel" className="sn-tab-panel">
+                    {/* ══════════════════════════════════════════════
+                        SECTION 3 — COMBINED CRISIS SCENARIO
+                       ══════════════════════════════════════════════ */}
+                    <div id="sec-whatif" className="sn-section-divider">
+                        <div className="sn-divider-line" />
+                        <span className="sn-divider-label">CRISIS SCENARIO — What If?</span>
+                        <div className="sn-divider-line" />
+                    </div>
+
+                    <RevealSection className="sn-timeline-section" delay={100}>
+                        {protectionData.spouse && (
+                            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.5rem' }}>
+                                <div style={{ display: 'inline-flex', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '24px', padding: '4px', border: '1px solid rgba(255,255,255,0.1)' }}>
+                                    <button
+                                        onClick={() => setTimelineFocus('self')}
+                                        style={{
+                                            padding: '6px 16px',
+                                            borderRadius: '20px',
+                                            fontSize: '0.85rem',
+                                            fontWeight: 600,
+                                            color: timelineFocus === 'self' ? '#fff' : 'var(--text-main, #334155)',
+                                            background: timelineFocus === 'self' ? 'var(--primary)' : 'transparent',
+                                            border: 'none',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s'
+                                        }}
+                                    >
+                                        {selfMemberName}
+                                    </button>
+                                    <button
+                                        onClick={() => setTimelineFocus('spouse')}
+                                        style={{
+                                            padding: '6px 16px',
+                                            borderRadius: '20px',
+                                            fontSize: '0.85rem',
+                                            fontWeight: 600,
+                                            color: timelineFocus === 'spouse' ? '#fff' : 'var(--text-main, #334155)',
+                                            background: timelineFocus === 'spouse' ? 'var(--primary)' : 'transparent',
+                                            border: 'none',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s'
+                                        }}
+                                    >
+                                        {spouseMemberName}
+                                    </button>
                                 </div>
-                            );
-                        })()}
-
-                        {member.isCapped && (
-                            <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '8px', fontSize: '0.8rem', color: '#b45309' }}>
-                                Capped at {formatCurrency(member.insurabilityCap)} by income eligibility (need: {formatCurrency(member.idealCover)}).
                             </div>
                         )}
-                    </div>
-                ))}
-            </RevealSection>
-
-            {/* Coverage Duration Insight */}
-            <RevealSection className="sn-insight-card" delay={300}>
-                <div className="sn-insight-icon-wrapper">
-                    <Clock size={24} />
-                </div>
-                <div className="sn-insight-content">
-                    <p className="sn-insight-text">
-                        Each of you needs your own cover — {selfMemberName}'s policy protects your family only if something happens to {selfMemberName}, and {spouseMemberName}'s only if something happens to {spouseMemberName}. That's why both gaps matter.
-                    </p>
-                </div>
-            </RevealSection>
-
-            {/* Year Coverage Bar */}
-            <RevealSection className="sn-year-bar-section" delay={400}>
-                <h4 className="sn-year-bar-title">Coverage Duration Timeline</h4>
-                <div className="sn-year-bar-container">
-                    {(() => {
-                        const selfYrs = protectionData.self?.yearsCovered || 0;
-                        const spouseYrs = protectionData.spouse?.yearsCovered || 0;
-                        const maxYears = Math.max(Math.ceil(Math.max(selfYrs, spouseYrs)) + 2, 10);
-                        const markers = [];
-                        for (let i = 0; i <= maxYears; i += Math.max(1, Math.floor(maxYears / 10))) {
-                            markers.push(i);
-                        }
-
-                        const renderBar = (memberData) => {
-                            if (!memberData) return null;
-                            const coveredWidth = Math.min(100, (memberData.yearsCovered / maxYears) * 100);
-                            return (
-                                <div style={{ marginBottom: '1rem' }}>
-                                    <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
-                                        {memberData.name}'s Cover
+                        <p className="sn-timeline-intro">
+                            If <span style={{ color: 'var(--text-main, #1e293b)', background: 'rgba(0,0,0,0.05)', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>{timelineFocus === 'self' ? selfMemberName : spouseMemberName}</span> is not with us tomorrow, here's how the family's financial security would unfold:
+                        </p>
+                        <div className="sn-timeline">
+                            {crisisTimeline.map((stage, idx) => (
+                                <div key={stage.id} className="sn-timeline-stage">
+                                    <div className="sn-timeline-left">
+                                        <StageIcon icon={stage.icon} color={stage.statusColor} />
+                                        {idx < crisisTimeline.length - 1 && (
+                                            <div className="sn-timeline-connector" style={{
+                                                background: `linear-gradient(${stage.statusColor}, ${crisisTimeline[idx + 1].statusColor})`
+                                            }} />
+                                        )}
                                     </div>
-                                    <div className="sn-year-bar-track">
-                                        <div
-                                            className="sn-year-bar-fill"
-                                            style={{
-                                                width: `${coveredWidth}%`,
-                                                background: memberData.yearsCovered >= 15
-                                                    ? 'linear-gradient(90deg, #10B981, #059669)'
-                                                    : memberData.yearsCovered >= 5
-                                                    ? 'linear-gradient(90deg, #F59E0B, #D97706)'
-                                                    : 'linear-gradient(90deg, #EF4444, #DC2626)'
-                                            }}
-                                        >
-                                            <span className="sn-year-bar-label">{memberData.yearsCovered} yrs</span>
+                                    <div className="sn-timeline-right" style={{
+                                        background: stage.bgColor,
+                                        borderLeft: `3px solid ${stage.statusColor}`
+                                    }}>
+                                        <div className="sn-timeline-header">
+                                            <span className="sn-timeline-duration">{stage.duration}</span>
+                                            <span className="sn-timeline-badge" style={{
+                                                background: `${stage.statusColor}18`,
+                                                color: stage.statusColor,
+                                                border: `1px solid ${stage.borderColor}`
+                                            }}>
+                                                Stage {stage.stage}
+                                            </span>
+                                        </div>
+                                        <h4 className="sn-timeline-title">{stage.title}</h4>
+                                        <div className="sn-timeline-status">
+                                            <ArrowRight size={14} style={{ color: stage.statusColor, flexShrink: 0 }} />
+                                            <span style={{ color: stage.statusColor, fontWeight: 600 }}>{stage.status}</span>
                                         </div>
                                     </div>
                                 </div>
-                            );
-                        };
-
-                        return (
-                            <>
-                                {renderBar(protectionData.self)}
-                                {renderBar(protectionData.spouse)}
-                                <div className="sn-year-bar-markers">
-                                    {markers.map(yr => (
-                                        <span key={yr} className="sn-year-marker">{yr}y</span>
-                                    ))}
-                                </div>
-                            </>
-                        );
-                    })()}
-                </div>
-            </RevealSection>
-
-            {/* ══════════════════════════════════════════════
-                SECTION 2 — SHORT-TERM SURVIVAL (CONTINGENCY)
-               ══════════════════════════════════════════════ */}
-            <div id="sec-contingency" className="sn-section-divider" style={{ marginTop: '4rem' }}>
-                <div className="sn-divider-line" />
-                <span className="sn-divider-label">SHORT-TERM SURVIVAL — Contingency</span>
-                <div className="sn-divider-line" />
-            </div>
-
-            <RevealSection className="sn-hero-block">
-                <p className="sn-contingency-question">
-                    For how many months can your family comfortably manage its expenses using the money available today?
-                </p>
-                <div className="sn-hero-number" style={{
-                    color: contingencyData.monthsCoveredByFund >= 6 ? '#10B981'
-                        : contingencyData.monthsCoveredByFund >= 3 ? '#F59E0B' : '#EF4444',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px'
-                }}>
-                    <AnimatedCounter
-                        value={contingencyData.monthsCoveredByFund}
-                        decimals={1}
-                    />
-                    <span className="sn-hero-unit" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        MONTHS
-                        <span className="tooltip-wrapper" data-tooltip={`Runway = emergency fund (${formatCurrency(contingencyData.emergencyFundHave)}) ÷ monthly expenses + EMIs (${formatCurrency(contingencyData.monthlyNeed)})`} style={{ cursor: 'help', fontSize: '0.85rem' }}>ⓘ</span>
-                    </span>
-                </div>
-                <div className="sn-hero-gradient-bar" />
-            </RevealSection>
-
-            {/* Narrative */}
-            <RevealSection className="sn-narrative-block" delay={200}>
-                <p className="sn-narrative-text">
-                    Your {formatCurrency(contingencyData.emergencyFundHave)} in reserves covers about {contingencyData.daysCovered} days — beyond that you may need to dip into savings.
-                </p>
-            </RevealSection>
-
-            {/* Contingency Stat Cards */}
-            <RevealSection className="sn-stat-strip-3" delay={300}>
-                <div className="sn-stat-card-glass">
-                    <div className="sn-stat-glass-icon" style={{ background: 'rgba(0, 169, 242, 0.1)', color: '#00A9F2' }}>
-                        <Target size={22} />
-                    </div>
-                    <span className="sn-stat-glass-label">Emergency Fund Needed</span>
-                    <span className="sn-stat-glass-value">{formatCurrency(contingencyData.emergencyFundNeeded)}</span>
-                    <span className="sn-stat-glass-note">6 months × {formatCurrency(contingencyData.monthlyNeed)}</span>
-                </div>
-                <div className="sn-stat-card-glass">
-                    <div className="sn-stat-glass-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
-                        <Wallet size={22} />
-                    </div>
-                    <span className="sn-stat-glass-label">Emergency Fund Available</span>
-                    <span className="sn-stat-glass-value">{formatCurrency(contingencyData.emergencyFundHave)}</span>
-                    <span className="sn-stat-glass-note">Currently set aside</span>
-                </div>
-                <div className="sn-stat-card-glass" style={{ borderColor: contingencyData.gap > 0 ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.3)' }}>
-                    <div className="sn-stat-glass-icon" style={{ background: contingencyData.gap > 0 ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', color: contingencyData.gap > 0 ? '#EF4444' : '#10B981' }}>
-                        {contingencyData.gap > 0 ? <TrendingDown size={22} /> : <CheckCircle2 size={22} />}
-                    </div>
-                    <span className="sn-stat-glass-label">Gap</span>
-                    <span className="sn-stat-glass-value" style={{ color: contingencyData.gap > 0 ? '#EF4444' : '#10B981' }}>
-                        {contingencyData.gap > 0 ? formatCurrency(contingencyData.gap) : 'Nil ✓'}
-                    </span>
-                    <span className="sn-stat-glass-note">{contingencyData.gap > 0 ? 'Needs to be built' : 'Well maintained'}</span>
-                </div>
-            </RevealSection>
-
-            {/* Runway Meter */}
-            <RevealSection className="sn-runway-section" delay={400}>
-                <h4 className="sn-runway-title">Emergency Runway — 6 Month Target</h4>
-                <div className="sn-runway-bar">
-                    {[1, 2, 3, 4, 5, 6].map(month => {
-                        const isCovered = contingencyData.monthsCoveredByFund >= month;
-                        const isPartial = !isCovered && contingencyData.monthsCoveredByFund > month - 1;
-                        const partialWidth = isPartial ? ((contingencyData.monthsCoveredByFund - (month - 1)) * 100) : 0;
-
-                        return (
-                            <div key={month} className="sn-runway-segment">
-                                <div className={`sn-runway-cell ${isCovered ? 'sn-runway-filled' : ''}`}>
-                                    {isPartial && (
-                                        <div className="sn-runway-partial" style={{ width: `${partialWidth}%` }} />
-                                    )}
-                                </div>
-                                <span className="sn-runway-label">M{month}</span>
-                            </div>
-                        );
-                    })}
-                </div>
-                <div className="sn-runway-legend">
-                    <span className="sn-runway-legend-item">
-                        <span className="sn-runway-dot sn-runway-dot-filled" />
-                        Covered
-                    </span>
-                    <span className="sn-runway-legend-item">
-                        <span className="sn-runway-dot sn-runway-dot-empty" />
-                        Not Covered
-                    </span>
-                </div>
-            </RevealSection>
-
-            {/* ══════════════════════════════════════════════
-                SECTION 3 — COMBINED CRISIS SCENARIO
-               ══════════════════════════════════════════════ */}
-            <div id="sec-whatif" className="sn-section-divider" style={{ marginTop: '4rem' }}>
-                <div className="sn-divider-line" />
-                <span className="sn-divider-label">CRISIS SCENARIO — What If?</span>
-                <div className="sn-divider-line" />
-            </div>
-
-            <RevealSection className="sn-timeline-section" delay={100}>
-                {protectionData.spouse && (
-                    <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.5rem' }}>
-                        <div style={{ display: 'inline-flex', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '24px', padding: '4px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                            <button
-                                onClick={() => setTimelineFocus('self')}
-                                style={{
-                                    padding: '6px 16px',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 600,
-                                    color: timelineFocus === 'self' ? '#fff' : 'var(--text-main, #334155)',
-                                    background: timelineFocus === 'self' ? 'var(--primary)' : 'transparent',
-                                    border: 'none',
-                                    cursor: 'pointer',
-                                    transition: 'all 0.2s'
-                                }}
-                            >
-                                {selfMemberName}
-                            </button>
-                            <button
-                                onClick={() => setTimelineFocus('spouse')}
-                                style={{
-                                    padding: '6px 16px',
-                                    borderRadius: '20px',
-                                    fontSize: '0.85rem',
-                                    fontWeight: 600,
-                                    color: timelineFocus === 'spouse' ? '#fff' : 'var(--text-main, #334155)',
-                                    background: timelineFocus === 'spouse' ? 'var(--primary)' : 'transparent',
-                                    border: 'none',
-                                    cursor: 'pointer',
-                                    transition: 'all 0.2s'
-                                }}
-                            >
-                                {spouseMemberName}
-                            </button>
+                            ))}
                         </div>
-                    </div>
-                )}
-                <p className="sn-timeline-intro">
-                    If <span style={{ color: 'var(--text-main, #1e293b)', background: 'rgba(0,0,0,0.05)', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>{timelineFocus === 'self' ? selfMemberName : spouseMemberName}</span> is not with us tomorrow, here's how the family's financial security would unfold:
-                </p>
-                <div className="sn-timeline">
-                    {crisisTimeline.map((stage, idx) => (
-                        <div key={stage.id} className="sn-timeline-stage">
-                            <div className="sn-timeline-left">
-                                <StageIcon icon={stage.icon} color={stage.statusColor} />
-                                {idx < crisisTimeline.length - 1 && (
-                                    <div className="sn-timeline-connector" style={{
-                                        background: `linear-gradient(${stage.statusColor}, ${crisisTimeline[idx + 1].statusColor})`
-                                    }} />
-                                )}
-                            </div>
-                            <div className="sn-timeline-right" style={{
-                                background: stage.bgColor,
-                                borderLeft: `3px solid ${stage.statusColor}`
-                            }}>
-                                <div className="sn-timeline-header">
-                                    <span className="sn-timeline-duration">{stage.duration}</span>
-                                    <span className="sn-timeline-badge" style={{
-                                        background: `${stage.statusColor}18`,
-                                        color: stage.statusColor,
-                                        border: `1px solid ${stage.borderColor}`
-                                    }}>
-                                        Stage {stage.stage}
-                                    </span>
-                                </div>
-                                <h4 className="sn-timeline-title">{stage.title}</h4>
-                                <div className="sn-timeline-status">
-                                    <ArrowRight size={14} style={{ color: stage.statusColor, flexShrink: 0 }} />
-                                    <span style={{ color: stage.statusColor, fontWeight: 600 }}>{stage.status}</span>
-                                </div>
-                            </div>
-                        </div>
-                    ))}
+                    </RevealSection>
+
+                    {renderTabFooterNav('whatif')}
                 </div>
-            </RevealSection>
+            )}
 
-            {/* ══════════════════════════════════════════════
-                SECTION 4 — HEALTH PROTECTION
-               ══════════════════════════════════════════════ */}
-            <div id="sec-medical" className="sn-section-divider" style={{ marginTop: '4rem' }}>
-                <div className="sn-divider-line" />
-                <span className="sn-divider-label">HEALTH PROTECTION — Medical Security</span>
-                <div className="sn-divider-line" />
-            </div>
-
-            <RevealSection className="sn-hero-block">
-                <p className="sn-contingency-question">
-                    If a major hospitalization happened tomorrow, would your family's health cover handle it without touching savings?
-                </p>
-                <CircularGauge percent={healthData.coveredPercent} />
-                <div className="sn-hero-gradient-bar" />
-            </RevealSection>
-
-            <RevealSection className="sn-stat-strip-3" delay={200}>
-                <div className="sn-stat-card-glass">
-                    <div className="sn-stat-glass-icon" style={{ background: 'rgba(0, 169, 242, 0.1)', color: '#00A9F2' }}>
-                        <Target size={22} />
+            {activeTab === 'medical' && (
+                <div key="medical" role="tabpanel" className="sn-tab-panel">
+                    {/* ══════════════════════════════════════════════
+                        SECTION 4 — HEALTH PROTECTION
+                       ══════════════════════════════════════════════ */}
+                    <div id="sec-medical" className="sn-section-divider">
+                        <div className="sn-divider-line" />
+                        <span className="sn-divider-label">HEALTH PROTECTION — Medical Security</span>
+                        <div className="sn-divider-line" />
                     </div>
-                    <span className="sn-stat-glass-label">Recommended Cover</span>
-                    <span className="sn-stat-glass-value">{formatCurrency(healthData.minimumRequired)}</span>
-                    <span className="sn-stat-glass-note">Minimum for family health protection</span>
-                </div>
-                <div className="sn-stat-card-glass">
-                    <div className="sn-stat-glass-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
-                        <Heart size={22} />
-                    </div>
-                    <span className="sn-stat-glass-label" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        Cover You Have
-                        <span className="tooltip-wrapper" data-tooltip="Include personal policies, family floater plans, and employer-provided cover when assessing your total health cover." style={{ cursor: 'help', fontSize: '0.85rem' }}>ⓘ</span>
-                    </span>
-                    <span className="sn-stat-glass-value">
-                        {healthData.coverageHave > 0 ? formatCurrency(healthData.coverageHave) : 'None'}
-                    </span>
-                    <span className="sn-stat-glass-note">Personal, floater & employer cover</span>
-                </div>
-                <div className="sn-stat-card-glass" style={{ borderColor: healthData.hasGap ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.3)' }}>
-                    <div className="sn-stat-glass-icon" style={{ background: healthData.hasGap ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', color: healthData.hasGap ? '#EF4444' : '#10B981' }}>
-                        {healthData.hasGap ? <TrendingDown size={22} /> : <CheckCircle2 size={22} />}
-                    </div>
-                    <span className="sn-stat-glass-label">Health Cover Gap</span>
-                    <span className="sn-stat-glass-value" style={{ color: healthData.hasGap ? '#EF4444' : '#10B981' }}>
-                        {healthData.hasGap ? formatCurrency(healthData.healthGap) : 'Nil ✓'}
-                    </span>
-                    <span className="sn-stat-glass-note">{healthData.hasGap ? 'Needs attention' : 'Meets minimum'}</span>
-                </div>
-            </RevealSection>
 
-            <RevealSection className="sn-insight-card" delay={300}>
-                <div className="sn-insight-icon-wrapper">
-                    <Heart size={24} />
-                </div>
-                <div className="sn-insight-content">
-                    <p className="sn-insight-text">
-                        {healthData.status === 'adequate'
-                            ? "You're fully covered for now — review every few years as medical costs rise."
-                            : "Your family's health cover has gaps — consider getting family health insurance or increasing your cover."
-                        }
-                    </p>
-                </div>
-            </RevealSection>
-
-            {/* ══════════════════════════════════════════════
-                SECTION 5 — RECOVERY PLAN
-               ══════════════════════════════════════════════ */}
-            <div id="sec-nextsteps" className="sn-section-divider" style={{ marginTop: '4rem' }}>
-                <div className="sn-divider-line" />
-                <span className="sn-divider-label">RECOVERY PLAN — Next Steps</span>
-                <div className="sn-divider-line" />
-            </div>
-
-            <RevealSection className="sn-recovery-section" delay={100}>
-                {resolvedModels.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        All safety net items are in order. No action required!
-                    </div>
-                ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', maxWidth: '800px', margin: '0 auto' }}>
-                        {/* Protection Gaps Group */}
-                        {lifeModels.length > 0 && (
-                            <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '16px', padding: '1.5rem' }}>
-                                <h4 style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#ef4444', margin: '0 0 1rem 0', fontSize: '1.1rem', fontWeight: 700 }}>
-                                    <ShieldAlert size={20} /> Life Cover Protection Gaps
-                                </h4>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                                    {lifeModels.map(model => renderCustomRecCard(model, '#ef4444', 'rgba(239, 68, 68, 0.1)'))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Emergency Fund Group */}
-                        {contingencyModels.length > 0 && (
-                            <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '16px', padding: '1.5rem' }}>
-                                <h4 style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#0284c7', margin: '0 0 1rem 0', fontSize: '1.1rem', fontWeight: 700 }}>
-                                    <Umbrella size={20} /> Emergency Reserves Runway
-                                </h4>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                                    {contingencyModels.map(model => renderCustomRecCard(model, '#0284c7', 'rgba(2, 132, 199, 0.1)'))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Other Gaps Group (e.g. Health) */}
-                        {otherModels.length > 0 && (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                                {otherModels.map(model => renderCustomRecCard(model, '#10b981', 'rgba(16, 185, 129, 0.1)'))}
-                            </div>
-                        )}
-                    </div>
-                )}
-                
-                {resolvedModels.some(m => m.contactAction) && (
-                    <div style={{ marginTop: '4rem', textAlign: 'center', padding: '1.5rem', background: '#f8fafc', borderRadius: '12px', border: '1px dashed #e2e8f0', maxWidth: '600px', margin: '4rem auto 8rem' }}>
-                        <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1rem', fontWeight: 500 }}>
-                            Need help setting up your covers or resolving these gaps?
+                    <RevealSection className="sn-hero-block">
+                        <p className="sn-contingency-question">
+                            If a major hospitalization happened tomorrow, would your family's health cover handle it without touching savings?
                         </p>
-                        <CommercialCtaButton
-                            cta={resolvedModels.find(m => m.contactAction).contactAction}
-                            context={{
-                                familyMembers,
-                                user,
-                                moduleName: 'Your Safety Net',
-                            }}
-                            accentColor="#6366F1"
-                            className="sn-contact-btn"
-                        />
-                    </div>
-                )}
-            </RevealSection>
+                        <CircularGauge percent={healthData.coveredPercent} />
+                        <div className="sn-hero-gradient-bar" />
+                    </RevealSection>
+
+                    <RevealSection className="sn-stat-strip-3" delay={200}>
+                        <div className="sn-stat-card-glass">
+                            <div className="sn-stat-glass-icon" style={{ background: 'rgba(0, 169, 242, 0.1)', color: '#00A9F2' }}>
+                                <Target size={22} />
+                            </div>
+                            <span className="sn-stat-glass-label">Recommended Cover</span>
+                            <span className="sn-stat-glass-value">{formatCurrency(healthData.minimumRequired)}</span>
+                            <span className="sn-stat-glass-note">Minimum for family health protection</span>
+                        </div>
+                        <div className="sn-stat-card-glass">
+                            <div className="sn-stat-glass-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
+                                <Heart size={22} />
+                            </div>
+                            <span className="sn-stat-glass-label" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                Cover You Have
+                                <span className="tooltip-wrapper" data-tooltip="Include personal policies, family floater plans, and employer-provided cover when assessing your total health cover." style={{ cursor: 'help', fontSize: '0.85rem' }}>ⓘ</span>
+                            </span>
+                            <span className="sn-stat-glass-value">
+                                {healthData.coverageHave > 0 ? formatCurrency(healthData.coverageHave) : 'None'}
+                            </span>
+                            <span className="sn-stat-glass-note">Personal, floater &amp; employer cover</span>
+                        </div>
+                        <div className="sn-stat-card-glass" style={{ borderColor: healthData.hasGap ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.3)' }}>
+                            <div className="sn-stat-glass-icon" style={{ background: healthData.hasGap ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)', color: healthData.hasGap ? '#EF4444' : '#10B981' }}>
+                                {healthData.hasGap ? <TrendingDown size={22} /> : <CheckCircle2 size={22} />}
+                            </div>
+                            <span className="sn-stat-glass-label">Health Cover Gap</span>
+                            <span className="sn-stat-glass-value" style={{ color: healthData.hasGap ? '#EF4444' : '#10B981' }}>
+                                {healthData.hasGap ? formatCurrency(healthData.healthGap) : 'Nil ✓'}
+                            </span>
+                            <span className="sn-stat-glass-note">{healthData.hasGap ? 'Needs attention' : 'Meets minimum'}</span>
+                        </div>
+                    </RevealSection>
+
+                    <RevealSection className="sn-insight-card" delay={300}>
+                        <div className="sn-insight-icon-wrapper">
+                            <Heart size={24} />
+                        </div>
+                        <div className="sn-insight-content">
+                            <p className="sn-insight-text">
+                                {healthData.status === 'adequate'
+                                    ? "You're fully covered for now — review every few years as medical costs rise."
+                                    : "Your family's health cover has gaps — consider getting family health insurance or increasing your cover."
+                                }
+                            </p>
+                        </div>
+                    </RevealSection>
+
+                    {renderTabFooterNav('medical')}
+                </div>
+            )}
 
             {/* ─── SCOPED STYLES ─── */}
             <style>{`
@@ -2090,8 +1854,237 @@ const SafetyNetSection = () => {
                     margin: 0 auto;
                 }
 
+                /* ── Section Tabs ── */
+                .sn-tabs-wrapper {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 0.75rem;
+                    max-width: 1120px;
+                    margin: 0 auto 1.5rem;
+                    padding: 0 2rem;
+                    scroll-margin-top: 80px;
+                }
+                .sn-tab-btn {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 0.25rem;
+                    padding: 0.95rem 1rem;
+                    border-radius: 12px;
+                    border: 1.5px solid #e2e8f0;
+                    background: #f8fafc;
+                    text-align: left;
+                    cursor: pointer;
+                    transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+                }
+                .sn-tab-btn:hover {
+                    border-color: #cbd5e1;
+                    background: #ffffff;
+                    transform: translateY(-1px);
+                }
+                .sn-tab-btn.active {
+                    border-color: var(--primary, #6366F1);
+                    background: #ffffff;
+                    box-shadow: 0 8px 24px rgba(99, 102, 241, 0.12);
+                }
+                .sn-tab-title {
+                    font-size: 0.85rem;
+                    font-weight: 700;
+                    color: var(--text-main);
+                }
+                .sn-tab-desc {
+                    font-size: 0.76rem;
+                    color: var(--text-muted);
+                    line-height: 1.35;
+                }
+
+                /* ── Split Hero (Left Gauge/Months, Right Gap/Term to Buy) ── */
+                .sn-split-hero {
+                    display: grid;
+                    grid-template-columns: 1fr 1fr;
+                    align-items: center;
+                    gap: 2.5rem;
+                    max-width: 760px;
+                    margin: 0 auto;
+                }
+                .sn-split-hero-left {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                }
+                .sn-split-hero-right {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 1.75rem 1.5rem;
+                    border-radius: 16px;
+                    background: #f8fafc;
+                    border: 1px solid #e2e8f0;
+                }
+                .sn-split-hero-eyebrow {
+                    font-size: 0.82rem;
+                    font-weight: 700;
+                    letter-spacing: 0.08em;
+                    text-transform: uppercase;
+                    color: var(--text-muted);
+                    margin-bottom: 0.5rem;
+                }
+                .sn-split-hero-value {
+                    font-size: clamp(2.1rem, 4.5vw, 3.1rem);
+                    font-weight: 800;
+                    line-height: 1.15;
+                }
+                .sn-split-hero-sub {
+                    margin: 0.5rem 0 0;
+                    font-size: 0.85rem;
+                    color: var(--text-muted);
+                }
+
+                /* ── Protection Calculation Breakdown ── */
+                .sn-calc-breakdown-section {
+                    max-width: 960px;
+                    margin: 0 auto 2.5rem;
+                    padding: 0 2rem;
+                }
+                .sn-calc-breakdown-header {
+                    display: flex;
+                    align-items: center;
+                    gap: 0.5rem;
+                    margin-bottom: 1rem;
+                }
+                .sn-calc-breakdown-header h4 {
+                    margin: 0;
+                    font-size: 1rem;
+                    font-weight: 700;
+                    color: var(--text-main);
+                }
+                .sn-calc-breakdown-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 1.25rem;
+                }
+                .sn-calc-box {
+                    background: #f8fafc;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 14px;
+                    padding: 1.25rem;
+                }
+                .sn-calc-box-title {
+                    font-size: 0.92rem;
+                    font-weight: 700;
+                    color: var(--text-main);
+                    margin-bottom: 0.25rem;
+                }
+                .sn-calc-box-subtitle {
+                    margin: 0 0 0.85rem;
+                    font-size: 0.8rem;
+                    color: var(--text-muted);
+                }
+                .sn-calc-rows {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 0.5rem;
+                }
+                .sn-calc-row {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: baseline;
+                    gap: 0.75rem;
+                    font-size: 0.83rem;
+                    color: var(--text-main);
+                }
+                .sn-calc-row strong {
+                    white-space: nowrap;
+                }
+                .sn-calc-row--total {
+                    border-top: 1px solid #cbd5e1;
+                    padding-top: 0.55rem;
+                    margin-top: 0.25rem;
+                    font-size: 0.9rem;
+                    font-weight: 700;
+                }
+                .sn-calc-note {
+                    font-size: 0.76rem;
+                    color: var(--text-muted);
+                    font-style: italic;
+                    margin-top: 0.25rem;
+                }
+
+                /* ── Bottom Prev/Next Tab Navigation ── */
+                .sn-tab-footer-nav {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 1rem;
+                    max-width: 960px;
+                    margin: 2.5rem auto 1rem;
+                    padding: 1.25rem 2rem 0;
+                    border-top: 1px solid #e2e8f0;
+                }
+                .sn-tab-footer-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.75rem;
+                    padding: 0.75rem 1.15rem;
+                    border-radius: 12px;
+                    border: 1px solid #e2e8f0;
+                    background: #ffffff;
+                    color: var(--text-main);
+                    cursor: pointer;
+                    text-align: left;
+                    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+                }
+                .sn-tab-footer-btn:hover {
+                    border-color: var(--primary, #6366F1);
+                    background: #f8fafc;
+                    transform: translateY(-1px);
+                }
+                .sn-tab-footer-btn span {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 0.1rem;
+                }
+                .sn-tab-footer-btn small {
+                    font-size: 0.72rem;
+                    text-transform: uppercase;
+                    letter-spacing: 0.05em;
+                    color: var(--text-muted);
+                }
+                .sn-tab-footer-btn strong {
+                    font-size: 0.85rem;
+                    font-weight: 700;
+                }
+                .sn-tab-footer-btn--next {
+                    text-align: right;
+                    margin-left: auto;
+                }
+
                 /* ── Responsive ── */
                 @media (max-width: 768px) {
+                    .sn-tabs-wrapper {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                        padding: 0 1rem;
+                    }
+                    .sn-split-hero {
+                        grid-template-columns: 1fr;
+                        gap: 1.5rem;
+                    }
+                    .sn-calc-breakdown-grid {
+                        grid-template-columns: 1fr;
+                    }
+                    .sn-calc-breakdown-section {
+                        padding: 0 1rem;
+                    }
+                    .sn-tab-footer-nav {
+                        flex-direction: column;
+                        align-items: stretch;
+                        padding: 1.25rem 1rem 0;
+                    }
+                    .sn-tab-footer-btn--next {
+                        margin-left: 0;
+                        justify-content: space-between;
+                    }
                     .sn-stat-strip-3 {
                         grid-template-columns: 1fr;
                     }

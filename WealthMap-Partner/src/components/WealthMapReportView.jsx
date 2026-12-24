@@ -70,7 +70,7 @@ export function WealthMapReportView({ plan, reports, client }) {
 
           {activeTab === 'useful_insights' && (
             <div className="summary-report-view">
-              <ExecutiveSummarySection />
+              <ExecutiveSummarySection isB2B />
             </div>
           )}
 

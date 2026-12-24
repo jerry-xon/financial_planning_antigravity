@@ -5,10 +5,10 @@ import {
     buildIncomeJourney,
     buildCashFlowSnapshot,
     enrichGoal,
-    projectFutureSurplusFV,
     buildFutureSelfReport,
     getValidGoals,
     getMonthlyInvestmentForProjection,
+    getExistingInvestmentCorpus,
     getGoalAccent
 } from './FutureSelfLogic';
 
@@ -81,16 +81,38 @@ describe('FutureSelfLogic', () => {
         ])).toHaveLength(1);
     });
 
-    it('projects future surplus FV with positive balance', () => {
-        const fv = projectFutureSurplusFV({
-            monthlyIncome: 100000,
-            householdMonthly: 40000,
-            fixedOutflow: 25000,
-            yearsToGoal: 3,
-            incomeGrowthPct: 10,
-            householdInflationPct: 6
+    it('includes existing investment corpus today and deducts earlier goals chronologically', () => {
+        const report = buildFutureSelfReport({
+            goals: [
+                { name: 'Car', presentValue: 500000, yearsToGoal: 2, inflationRate: 6 },
+                { name: 'Home', presentValue: 2000000, yearsToGoal: 5, inflationRate: 6 }
+            ],
+            cashFlowResults: {
+                totalIncome: 100000,
+                categorySums: { household: 40000, emi: 10000, insurance: 5000 },
+                totalSavings: 15000
+            },
+            expenseCategories: { savings: { sip: { amount: '15000' } } },
+            assetCategories: {
+                investments: { mutualFunds: '400000', equity: '100000' },
+                cash: { savings: '300000' },
+            },
+            inflationRates: { incomeIncrement: 10, householdInflation: 6 },
+            currentYear: 2026
         });
-        expect(fv).toBeGreaterThan(0);
+
+        // Excludes liquid cash (300k), includes mutualFunds + equity (500k)
+        expect(report.cashSnapshot.existingInvestmentCorpus).toBe(500000);
+        const [carGoal, homeGoal] = report.goalReadiness;
+        expect(carGoal.isAchievable).toBe(true);
+        expect(carGoal.allocatedToGoal).toBe(carGoal.futureCost);
+        expect(homeGoal.deductedForEarlierGoals).toBe(carGoal.allocatedToGoal);
+        expect(homeGoal.gap).toBeGreaterThan(0);
+        expect(homeGoal.extraMonthlySipNeeded).toBeGreaterThan(0);
+    });
+
+    it('falls back to summaryPortfolioValue for existing investment corpus when detailed is empty', () => {
+        expect(getExistingInvestmentCorpus({ summaryPortfolioValue: '750000' })).toBe(750000);
     });
 
     it('uses summaryMonthlyInvestments when savings.sip is empty', () => {
@@ -147,7 +169,7 @@ describe('FutureSelfLogic', () => {
         });
 
         expect(report.goalReadiness).toHaveLength(1);
-        expect(report.goalReadiness[0].projectedCurrentSips).toBeGreaterThan(0);
+        expect(report.goalReadiness[0].totalProjected).toBeGreaterThan(0);
         expect(report.goalReadiness[0].investmentProjectionSource).toBe('summary_consolidated');
         expect(report.cashSnapshot.currentMonthlyInvestment).toBe(15000);
     });

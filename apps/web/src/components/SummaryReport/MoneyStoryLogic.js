@@ -5,6 +5,16 @@
  */
 
 import { classifyWealthSnapshot, getAssetAmount, hasWealthDetailEntered, hasLiabilityDetailEntered } from '../DetailedFlow/wealthDetailSync';
+import { resolveEmploymentType } from '../DetailedFlow/employmentTypeSync';
+import {
+    createEmptyIncomeDetail,
+    getMemberDetailForProjection,
+    getMemberFlatMonthlyIncome,
+    isBusinessEmployment,
+    isPensionerEmployment,
+    isSalariedEmployment,
+    shouldIncludeSpouseIncome,
+} from '../DetailedFlow/incomeDetailSync';
 
 /**
  * Classify assets into Income Assets vs Legacy Assets.
@@ -278,6 +288,152 @@ export const buildLiabilityBreakdownData = (liabilityCategories, totalLiabilitie
     }
 
     return result.sort((a, b) => b.value - a.value);
+};
+
+/**
+ * Build itemized Income Assets vs Legacy Assets lists matching classifyWealthSnapshot.
+ */
+export const buildIncomeVsLegacyDetails = (assetCategories = {}) => {
+    const { incomeTotal, legacyTotal, retirementTotal } = classifyWealthSnapshot(assetCategories);
+    const combinedIncomeTotal = incomeTotal + retirementTotal;
+
+    const toBucketItems = (entries, bucketTotal) => (
+        entries
+            .filter((item) => item.value > 0)
+            .map((item) => ({
+                ...item,
+                percentage: bucketTotal > 0 ? Math.round((item.value / bucketTotal) * 100) : 0,
+            }))
+            .sort((a, b) => b.value - a.value)
+    );
+
+    if (!hasWealthDetailEntered(assetCategories)) {
+        const portfolio = getAssetAmount(assetCategories.summaryPortfolioValue);
+        const liquid = getAssetAmount(assetCategories.summaryLiquidCash);
+        const realEstate = getAssetAmount(assetCategories.summaryRealEstateAssets);
+        if (portfolio + liquid + realEstate > 0) {
+            return {
+                incomeItems: toBucketItems(
+                    [
+                        { name: 'Portfolio Value (Summary)', value: portfolio },
+                        { name: 'Liquid Cash (Summary)', value: liquid },
+                    ],
+                    combinedIncomeTotal,
+                ),
+                legacyItems: toBucketItems(
+                    [{ name: 'Real Estate Assets (Summary)', value: realEstate }],
+                    legacyTotal,
+                ),
+            };
+        }
+    }
+
+    let incomeEntries = [
+        { name: 'Equity / Stocks', value: getAssetAmount(assetCategories.investments?.equity) },
+        { name: 'Mutual Funds', value: getAssetAmount(assetCategories.investments?.mutualFunds) },
+        { name: 'Fixed Deposits', value: getAssetAmount(assetCategories.investments?.fixedDeposit) },
+        { name: 'ULIP', value: getAssetAmount(assetCategories.insurance?.ulip) },
+        { name: 'Bank Savings', value: getAssetAmount(assetCategories.cash?.savings) },
+        { name: 'Cash in Hand', value: getAssetAmount(assetCategories.cash?.cashInHand) },
+        { name: 'Land / Plot', value: getAssetAmount(assetCategories.realEstate?.landPlot) },
+        { name: 'EPF', value: getAssetAmount(assetCategories.retirement?.epf) },
+        { name: 'PPF', value: getAssetAmount(assetCategories.retirement?.ppf) },
+        { name: 'NPS', value: getAssetAmount(assetCategories.retirement?.nps) },
+    ];
+
+    if (incomeEntries.every((e) => e.value === 0)) {
+        incomeEntries = [
+            { name: 'Portfolio Value (Summary)', value: getAssetAmount(assetCategories.summaryPortfolioValue) },
+            { name: 'Liquid Cash (Summary)', value: getAssetAmount(assetCategories.summaryLiquidCash) },
+        ];
+    }
+
+    let legacyEntries = [
+        { name: 'Residential Property', value: getAssetAmount(assetCategories.realEstate?.residential) },
+        { name: 'Second Property', value: getAssetAmount(assetCategories.realEstate?.secondProperty) },
+        { name: 'Vehicles (IDV)', value: getAssetAmount(assetCategories.vehicles?.idv) },
+        { name: 'Gold', value: getAssetAmount(assetCategories.valuables?.gold) },
+        { name: 'Art & Collectibles', value: getAssetAmount(assetCategories.valuables?.art) },
+        ...(Array.isArray(assetCategories.custom)
+            ? assetCategories.custom.map((c) => ({
+                name: c?.label || 'Other Asset',
+                value: getAssetAmount(c?.value),
+            }))
+            : []),
+    ];
+
+    if (legacyEntries.every((e) => e.value === 0)) {
+        legacyEntries = [
+            { name: 'Real Estate Assets (Summary)', value: getAssetAmount(assetCategories.summaryRealEstateAssets) },
+        ];
+    }
+
+    return {
+        incomeItems: toBucketItems(incomeEntries, combinedIncomeTotal),
+        legacyItems: toBucketItems(legacyEntries, legacyTotal),
+    };
+};
+
+/**
+ * Build itemized monthly income breakdown for Self, Spouse, and Family/Other.
+ */
+export const buildIncomeBreakdownItems = (income = {}, familyMembers = [], hasSpouseIncome) => {
+    const items = [];
+    const selfMember = familyMembers?.find((m) => m.relation?.toLowerCase() === 'self');
+    const spouseMember = familyMembers?.find((m) => m.relation?.toLowerCase() === 'spouse');
+    const includeSpouse = shouldIncludeSpouseIncome(spouseMember, hasSpouseIncome, income);
+
+    const pushMemberItems = (prefixLabel, memberKey, employmentType) => {
+        const detail = { ...createEmptyIncomeDetail(), ...getMemberDetailForProjection(income, memberKey, employmentType) };
+        const parse = (v) => parseFloat(v) || 0;
+
+        if (isBusinessEmployment(employmentType)) {
+            if (parse(detail.takeHomeProfit) > 0) {
+                items.push({ name: `${prefixLabel} — Take-Home Profit`, value: parse(detail.takeHomeProfit) });
+            }
+            if (parse(detail.passiveIncome) > 0) {
+                items.push({ name: `${prefixLabel} — Passive Income`, value: parse(detail.passiveIncome) });
+            }
+        } else if (isPensionerEmployment(employmentType)) {
+            if (parse(detail.netPension) > 0) {
+                items.push({ name: `${prefixLabel} — Net Pension`, value: parse(detail.netPension) });
+            }
+        } else {
+            const label = isSalariedEmployment(employmentType) ? 'In-Hand Salary' : 'Primary Income';
+            if (parse(detail.inHandSalary) > 0) {
+                items.push({ name: `${prefixLabel} — ${label}`, value: parse(detail.inHandSalary) });
+            }
+        }
+
+        (detail.otherIncome || []).forEach((other, idx) => {
+            const amt = parse(other?.amount);
+            if (amt > 0) {
+                const otherLabel = other?.name?.trim() || `Other Income #${idx + 1}`;
+                items.push({ name: `${prefixLabel} — ${otherLabel}`, value: amt });
+            }
+        });
+    };
+
+    if (selfMember) {
+        pushMemberItems('Self', 'self', resolveEmploymentType(selfMember));
+        if (includeSpouse) {
+            pushMemberItems('Spouse', 'spouse', spouseMember ? resolveEmploymentType(spouseMember) : 'Private Sector');
+        }
+    } else {
+        const selfTotal = getMemberFlatMonthlyIncome(income, 'self');
+        if (selfTotal > 0) items.push({ name: 'Self Income', value: selfTotal });
+        if (includeSpouse) {
+            const spouseTotal = getMemberFlatMonthlyIncome(income, 'spouse');
+            if (spouseTotal > 0) items.push({ name: 'Spouse Income', value: spouseTotal });
+        }
+    }
+
+    const familyExtra = parseFloat(income.family) || 0;
+    if (familyExtra > 0) {
+        items.push({ name: 'Family / Additional Income', value: familyExtra });
+    }
+
+    return items;
 };
 
 /**
