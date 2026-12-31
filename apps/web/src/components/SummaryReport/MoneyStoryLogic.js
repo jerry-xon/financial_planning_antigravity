@@ -156,9 +156,47 @@ export const buildWaterfallData = (cashFlowResults) => {
     ];
 };
 
+const ASSET_SUBITEM_META = {
+    realEstate: {
+        residential: { label: 'Residential Property' },
+        secondProperty: { label: 'Second Property' },
+        landPlot: { label: 'Land / Plot' },
+    },
+    cash: {
+        savings: { label: 'Bank Savings' },
+        cashInHand: { label: 'Cash in Hand' },
+    },
+    investments: {
+        mutualFunds: { label: 'Mutual Funds', calculatorId: 'sip' },
+        equity: { label: 'Equity / Stocks', calculatorId: 'equity' },
+        fixedDeposit: { label: 'Fixed Deposits', calculatorId: 'fd' },
+        recurringDeposit: { label: 'Recurring Deposits', calculatorId: 'rd' },
+        swp: { label: 'SWP Corpus', calculatorId: 'swp' },
+    },
+    retirement: {
+        epf: { label: 'EPF' },
+        ppf: { label: 'PPF', calculatorId: 'ppf' },
+        nps: { label: 'NPS', calculatorId: 'nps' },
+    },
+    insurance: {
+        savingPlans: { label: 'Saving Plans' },
+        ulip: { label: 'ULIP' },
+    },
+    valuables: {
+        gold: { label: 'Gold' },
+        art: { label: 'Art & Collectibles' },
+    },
+    vehicles: {
+        idv: { label: 'Vehicles (IDV)' },
+    },
+    others: {
+        other: { label: 'Other Assets' },
+    },
+};
+
 /**
  * Build asset breakdown data for visualization.
- * Groups by major category with percentage.
+ * Groups by major category with percentage and sub-item bifurcation.
  */
 const buildDetailAssetBreakdownData = (assetCategories, totalAssets) => {
     const categories = [
@@ -175,6 +213,24 @@ const buildDetailAssetBreakdownData = (assetCategories, totalAssets) => {
     return categories.map(cat => {
         const items = assetCategories[cat.key];
         if (!items || typeof items !== 'object') return null;
+        const subMeta = ASSET_SUBITEM_META[cat.key] || {};
+        const children = Array.isArray(items)
+            ? items
+                .map((item) => ({ name: item.label || 'Other', value: parseFloat(item.value) || 0 }))
+                .filter((c) => c.value > 0)
+            : Object.entries(items)
+                .map(([itemKey, val]) => {
+                    const meta = subMeta[itemKey];
+                    if (!meta) return null;
+                    return {
+                        name: meta.label,
+                        value: getAssetAmount(val),
+                        ...(meta.calculatorId ? { calculatorId: meta.calculatorId } : {}),
+                    };
+                })
+                .filter((c) => c && c.value > 0)
+                .sort((a, b) => b.value - a.value);
+
         const total = Array.isArray(items)
             ? items.reduce((sum, item) => sum + (parseFloat(item.value) || 0), 0)
             : Object.values(items).reduce((sum, val) => sum + getAssetAmount(val), 0);
@@ -183,7 +239,8 @@ const buildDetailAssetBreakdownData = (assetCategories, totalAssets) => {
             name: cat.label,
             value: total,
             percentage: Math.round((total / totalAssets) * 100),
-            color: cat.color
+            color: cat.color,
+            children,
         };
     }).filter(Boolean).sort((a, b) => b.value - a.value);
 };
@@ -231,12 +288,21 @@ export const buildLiabilityBreakdownData = (liabilityCategories, totalLiabilitie
     if (totalLiabilities <= 0) return [];
 
     const labels = {
-        home: 'Outstanding Loans',
-        personal: 'Other Payables',
+        home: 'Home Loan',
+        personal: 'Personal Loan',
         car: 'Car Loan',
+        twoWheeler: 'Two-Wheeler Loan',
         education: 'Education Loan',
         otherEmis: 'Other EMIs',
         creditCard: 'Credit Card Dues'
+    };
+
+    const calcByKey = {
+        home: 'homeLoan',
+        personal: 'personalLoan',
+        car: 'carLoan',
+        twoWheeler: 'twoWheelerLoan',
+        education: 'educationLoan',
     };
 
     const result = [];
@@ -248,7 +314,8 @@ export const buildLiabilityBreakdownData = (liabilityCategories, totalLiabilitie
             result.push({
                 name: labels[key] || key,
                 value: amount,
-                percentage: Math.round((amount / totalLiabilities) * 100)
+                percentage: Math.round((amount / totalLiabilities) * 100),
+                ...(calcByKey[key] ? { calculatorId: calcByKey[key] } : {}),
             });
         }
     });
@@ -332,6 +399,7 @@ export const buildIncomeVsLegacyDetails = (assetCategories = {}) => {
         { name: 'Equity / Stocks', value: getAssetAmount(assetCategories.investments?.equity) },
         { name: 'Mutual Funds', value: getAssetAmount(assetCategories.investments?.mutualFunds) },
         { name: 'Fixed Deposits', value: getAssetAmount(assetCategories.investments?.fixedDeposit) },
+        { name: 'SWP Corpus', value: getAssetAmount(assetCategories.investments?.swp) },
         { name: 'ULIP', value: getAssetAmount(assetCategories.insurance?.ulip) },
         { name: 'Bank Savings', value: getAssetAmount(assetCategories.cash?.savings) },
         { name: 'Cash in Hand', value: getAssetAmount(assetCategories.cash?.cashInHand) },
@@ -431,6 +499,11 @@ export const buildIncomeBreakdownItems = (income = {}, familyMembers = [], hasSp
     const familyExtra = parseFloat(income.family) || 0;
     if (familyExtra > 0) {
         items.push({ name: 'Family / Additional Income', value: familyExtra });
+    }
+
+    const swpExtra = parseFloat(income.swp) || 0;
+    if (swpExtra > 0) {
+        items.push({ name: 'SWP Monthly Income', value: swpExtra, calculatorId: 'swp' });
     }
 
     return items;

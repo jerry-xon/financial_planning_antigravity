@@ -110,10 +110,26 @@ const RevealSection = ({ children, className = '', delay = 0 }) => {
 
 
 
+const getRiverItemCalculatorId = (item) => {
+    if (item?.calculatorId) return item.calculatorId;
+    const name = String(item?.name || '').toLowerCase();
+    if (name.includes('home loan')) return 'homeLoan';
+    if (name.includes('car loan')) return 'carLoan';
+    if (name.includes('two wheeler')) return 'twoWheelerLoan';
+    if (name.includes('personal loan')) return 'personalLoan';
+    if (name.includes('education loan')) return 'educationLoan';
+    if (name.includes('sip') || name.includes('mutual fund')) return 'sip';
+    if (name === 'rd' || name.includes('recurring deposit')) return 'rd';
+    if (name === 'fd' || name.includes('fixed deposit')) return 'fd';
+    if (name === 'ppf') return 'ppf';
+    if (name === 'nps') return 'nps';
+    return null;
+};
+
 /* ════════════════════════════════════════════════════════════
    MAIN COMPONENT
    ════════════════════════════════════════════════════════════ */
-const MoneyStorySection = () => {
+const MoneyStorySection = ({ isB2B = false, onOpenCalculator, subTab, onSubTabChange }) => {
     const {
         familyMembers,
         income,
@@ -232,7 +248,9 @@ const MoneyStorySection = () => {
     const INCOME_COLOR = '#00A9F2';
     const LEGACY_COLOR = '#94A3B8';
 
-    const [activeTab, setActiveTab] = useState('river');
+    const [localTab, setLocalTab] = useState('river');
+    const activeTab = subTab ?? localTab;
+    const setActiveTab = onSubTabChange ?? setLocalTab;
     const [selectedRiverCard, setSelectedRiverCard] = useState(null);
     const [hoveredSegmentIdx, setHoveredSegmentIdx] = useState(null);
 
@@ -645,7 +663,18 @@ const MoneyStorySection = () => {
                                         <div className="ms-balance-bar-track">
                                             <div className="ms-balance-bar-fill" style={{ width: `${item.percentage}%`, background: '#EF4444' }} />
                                         </div>
-                                        <span className="ms-balance-amount">{formatCurrency(item.value)}</span>
+                                        <div className="ms-balance-amount-row">
+                                            <span className="ms-balance-amount">{formatCurrency(item.value)}</span>
+                                            {isB2B && onOpenCalculator && item.calculatorId && (
+                                                <button
+                                                    type="button"
+                                                    className="ms-calc-link-btn"
+                                                    onClick={() => onOpenCalculator(item.calculatorId)}
+                                                >
+                                                    Calculator →
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
                                 ))}
                                 {liabilityBreakdown.length === 0 && (
@@ -674,6 +703,27 @@ const MoneyStorySection = () => {
                                             <div className="ms-balance-bar-fill" style={{ width: `${item.percentage}%`, background: item.color }} />
                                         </div>
                                         <span className="ms-balance-amount">{formatCurrency(item.value)}</span>
+                                        {isB2B && item.children?.length > 0 && (
+                                            <div className="ms-balance-children">
+                                                {item.children.map((sub, sIdx) => (
+                                                    <div key={sIdx} className="ms-balance-child-row">
+                                                        <span className="ms-balance-child-name">{sub.name}</span>
+                                                        <span className="ms-balance-child-right">
+                                                            <strong>{formatCurrency(sub.value)}</strong>
+                                                            {onOpenCalculator && sub.calculatorId && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="ms-calc-link-btn"
+                                                                    onClick={() => onOpenCalculator(sub.calculatorId)}
+                                                                >
+                                                                    Calculator →
+                                                                </button>
+                                                            )}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
                                 ))}
                                 {assetBreakdown.length === 0 && (
@@ -720,12 +770,29 @@ const MoneyStorySection = () => {
                         <div className="ms-modal-body">
                             {activeModalCard.items.length > 0 ? (
                                 <ul className="ms-modal-list">
-                                    {activeModalCard.items.map((item, idx) => (
-                                        <li key={idx} className="ms-modal-list-item">
-                                            <span className="ms-modal-item-name">{item.name}</span>
-                                            <span className="ms-modal-item-val">{formatCurrency(item.value)}</span>
-                                        </li>
-                                    ))}
+                                    {activeModalCard.items.map((item, idx) => {
+                                        const calcId = isB2B && onOpenCalculator ? getRiverItemCalculatorId(item) : null;
+                                        return (
+                                            <li key={idx} className="ms-modal-list-item">
+                                                <span className="ms-modal-item-name">{item.name}</span>
+                                                <span className="ms-modal-item-right">
+                                                    <span className="ms-modal-item-val">{formatCurrency(item.value)}</span>
+                                                    {calcId && (
+                                                        <button
+                                                            type="button"
+                                                            className="ms-calc-link-btn"
+                                                            onClick={() => {
+                                                                setSelectedRiverCard(null);
+                                                                onOpenCalculator(calcId);
+                                                            }}
+                                                        >
+                                                            Calculator →
+                                                        </button>
+                                                    )}
+                                                </span>
+                                            </li>
+                                        );
+                                    })}
                                 </ul>
                             ) : (
                                 <p className="ms-empty">{activeModalCard.emptyText}</p>
@@ -1442,11 +1509,60 @@ const MoneyStorySection = () => {
                     font-weight: 500;
                     color: var(--text-main);
                 }
+                .ms-modal-item-right {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.6rem;
+                }
                 .ms-modal-item-val {
                     font-size: 0.92rem;
                     font-weight: 700;
                     color: var(--text-main);
                     white-space: nowrap;
+                }
+                .ms-calc-link-btn {
+                    padding: 0.22rem 0.55rem;
+                    border-radius: 6px;
+                    border: 1px solid #bae6fd;
+                    background: #f0f9ff;
+                    color: #0369a1;
+                    font-size: 0.74rem;
+                    font-weight: 700;
+                    cursor: pointer;
+                    white-space: nowrap;
+                }
+                .ms-calc-link-btn:hover {
+                    background: #e0f2fe;
+                }
+                .ms-balance-amount-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 0.5rem;
+                }
+                .ms-balance-children {
+                    margin-top: 0.35rem;
+                    padding: 0.45rem 0.65rem;
+                    border-radius: 8px;
+                    background: #f8fafc;
+                    border: 1px solid #f1f5f9;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 0.3rem;
+                }
+                .ms-balance-child-row {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 0.5rem;
+                    font-size: 0.78rem;
+                    color: var(--text-muted);
+                }
+                .ms-balance-child-right {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.45rem;
+                    color: var(--text-main);
                 }
 
                 /* ── Asset Formation Breakdown ── */

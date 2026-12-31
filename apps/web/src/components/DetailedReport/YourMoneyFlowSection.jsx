@@ -30,50 +30,15 @@ const TAX_ADJUSTMENT_NOTE =
     "Your previous year's tax return is assumed to be filed this year. Any tax adjustment will be applied from the next assessment year.";
 
 const VIEW_OPTIONS = [
+    { id: 'summary', label: 'Summary' },
     { id: VIEW_MODES.MONTHLY, label: 'Monthly' },
     { id: VIEW_MODES.QUARTERLY, label: 'Quarterly' },
-    { id: VIEW_MODES.ANNUAL, label: 'Annual' },
 ];
 
 const formatCell = (value) => {
     if (value === null || value === undefined) return '';
     return formatCurrency(Math.round(value));
 };
-
-const ROW_GROUPS = [
-    {
-        id: 'income',
-        label: 'INCOME',
-        rows: [
-            { key: 'income', label: 'Net Income', role: 'detail', field: 'income' },
-            { key: 'taxAdjustment', label: 'Tax Adjustment', role: 'detail', field: 'taxAdjustment', highlightNonZero: true },
-            { key: 'adjustedIncome', label: 'Adjusted Net Income', role: 'subtotal', field: 'adjustedIncome' },
-        ],
-    },
-    {
-        id: 'expenses',
-        label: 'EXPENSES',
-        rows: [
-            { key: 'household', label: 'Household & Lifestyle', role: 'detail', field: 'household' },
-            { key: 'emi', label: 'EMIs', role: 'detail', field: 'emi' },
-            { key: 'insurance', label: 'Insurance Premiums', role: 'detail', field: 'insurance' },
-        ],
-    },
-    {
-        id: 'savings',
-        label: 'SAVINGS',
-        rows: [
-            { key: 'savings', label: 'Savings & Investments', role: 'detail', field: 'savings' },
-        ],
-    },
-    {
-        id: 'result',
-        label: 'RESULT',
-        rows: [
-            { key: 'unallocatedSurplus', label: 'Unallocated Surplus (Free Cash Flow)', role: 'result', field: 'unallocatedSurplus' },
-        ],
-    },
-];
 
 const KpiPill = ({ label, value, tone = 'primary', icon: Icon, animate = false }) => (
     <div className="ymf-kpi-pill">
@@ -87,64 +52,6 @@ const KpiPill = ({ label, value, tone = 'primary', icon: Icon, animate = false }
     </div>
 );
 
-const GroupHeaderRow = ({ label, colSpan }) => (
-    <tr className="ymf-group-row">
-        <td className="ymf-group-label ymf-sticky-col">{label}</td>
-        <td colSpan={colSpan} className="ymf-group-spacer" />
-    </tr>
-);
-
-const LedgerRow = ({
-    label,
-    values,
-    ytdValue,
-    role,
-    highlightNonZero,
-    columns,
-    planStartMonth,
-    viewMode,
-}) => (
-    <tr className={`ymf-data-row ymf-row-${role}`}>
-        <td className={`ymf-row-label ymf-sticky-col ymf-row-${role}`}>
-            <span>{label}</span>
-        </td>
-        {values.map((val, idx) => {
-            const col = columns[idx];
-            const isNow = col?.isCurrent;
-            const isPlanStartCol = viewMode === VIEW_MODES.MONTHLY && col?.idx === planStartMonth;
-            const isNegative = role === 'result' && val !== null && val < 0;
-            const isTaxColored = highlightNonZero && val !== null && val !== 0;
-            const taxNegative = isTaxColored && val < 0;
-            const taxPositive = isTaxColored && val > 0;
-            return (
-                <td
-                    key={`${label}-${col?.label ?? idx}`}
-                    className={[
-                        'ymf-cell',
-                        isNow ? 'ymf-cell-now' : '',
-                        isPlanStartCol && !isNow ? 'ymf-cell-plan-start' : '',
-                        isNegative ? 'ymf-cell-result-negative' : '',
-                        taxNegative ? 'ymf-cell-negative' : '',
-                        taxPositive ? 'ymf-cell-positive' : '',
-                    ].filter(Boolean).join(' ')}
-                >
-                    {formatCell(val)}
-                </td>
-            );
-        })}
-        <td
-            className={[
-                'ymf-cell ymf-cell-ytd',
-                role === 'subtotal' ? 'ymf-row-subtotal' : '',
-                role === 'result' ? 'ymf-row-result' : '',
-                role === 'result' && ytdValue !== null && ytdValue < 0 ? 'ymf-cell-result-negative' : '',
-            ].filter(Boolean).join(' ')}
-        >
-            {formatCell(ytdValue)}
-        </td>
-    </tr>
-);
-
 const InsightIcon = ({ tone }) => {
     if (tone === 'warning') return <AlertTriangle size={16} className="ymf-insight-icon ymf-insight-warning" />;
     if (tone === 'positive') return <CheckCircle2 size={16} className="ymf-insight-icon ymf-insight-positive" />;
@@ -152,11 +59,10 @@ const InsightIcon = ({ tone }) => {
     return <Lightbulb size={16} className="ymf-insight-icon" />;
 };
 
-const YourMoneyFlowSection = () => {
-    const scrollRef = useRef(null);
-    const [viewMode, setViewMode] = useState(VIEW_MODES.MONTHLY);
-    const [showAllMonthlyCols, setShowAllMonthlyCols] = useState(false);
-    const [ledgerMobileView, setLedgerMobileView] = useState('card'); // 'card' | 'table'
+const YourMoneyFlowSection = ({ isB2B = false }) => {
+    const [activeSectionTab, setActiveSectionTab] = useState('money_flow');
+    const [viewMode, setViewMode] = useState('summary');
+    const [summaryPeriod, setSummaryPeriod] = useState('now'); // 'now' | 'ytd' | 'full'
 
     const {
         currentYearLedger,
@@ -193,22 +99,6 @@ const YourMoneyFlowSection = () => {
     const { meta, baseline, ledger } = report;
     const insights = useMemo(() => computeMoneyFlowInsights(report), [report]);
 
-    const rawColumns = useMemo(
-        () => getViewColumns(viewMode, meta.currentMonth),
-        [viewMode, meta.currentMonth],
-    );
-
-    const columns = useMemo(() => {
-        if (viewMode !== VIEW_MODES.MONTHLY || showAllMonthlyCols) {
-            return rawColumns;
-        }
-        return rawColumns.filter(
-            (col) => col.isCurrent || col.idx === meta.planStartMonth,
-        );
-    }, [viewMode, showAllMonthlyCols, rawColumns, meta.planStartMonth]);
-
-    const totalDataCols = columns.length + 1;
-
     const currentUnallocated = meta.currentMonth >= meta.planStartMonth
         ? (ledger.unallocatedSurplus[meta.currentMonth] || 0)
         : 0;
@@ -222,13 +112,91 @@ const YourMoneyFlowSection = () => {
         : 'Jan';
     const ytdEndLabel = meta.currentMonthLabel.slice(0, 3);
 
-    useEffect(() => {
-        if (viewMode !== VIEW_MODES.MONTHLY || !scrollRef.current) return;
-        const nowCol = scrollRef.current.querySelector('.ymf-col-now');
-        if (nowCol) {
-            nowCol.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-        }
-    }, [viewMode, meta.currentMonth]);
+    const summarySnapshot = useMemo(() => {
+        const sumFull = (arr) => (arr || []).reduce((s, v) => s + (v || 0), 0);
+        const pickVal = (field) => {
+            const arr = ledger[field] || [];
+            if (summaryPeriod === 'now') return arr[meta.currentMonth] || 0;
+            if (summaryPeriod === 'ytd') return computeYtdTotal(arr, meta.planStartMonth, meta.currentMonth);
+            return sumFull(arr);
+        };
+
+        const netIncome = pickVal('income');
+        const taxAdj = pickVal('taxAdjustment');
+        const adjustedIncome = pickVal('adjustedIncome');
+        const household = pickVal('household');
+        const emi = pickVal('emi');
+        const insurance = pickVal('insurance');
+        const savings = pickVal('savings');
+        const freeCashFlow = pickVal('unallocatedSurplus');
+
+        return {
+            netIncome,
+            taxAdj,
+            adjustedIncome,
+            household,
+            emi,
+            insurance,
+            livingOutflows: household + emi + insurance,
+            savings,
+            freeCashFlow,
+        };
+    }, [ledger, summaryPeriod, meta.currentMonth, meta.planStartMonth]);
+
+    const verticalRows = useMemo(() => {
+        if (viewMode === 'summary') return [];
+        const cols = getViewColumns(viewMode, meta.currentMonth);
+        const incomeVals = getDisplayValues(ledger.income, viewMode, meta.planStartMonth);
+        const taxVals = getDisplayValues(ledger.taxAdjustment, viewMode, meta.planStartMonth);
+        const adjIncomeVals = getDisplayValues(ledger.adjustedIncome, viewMode, meta.planStartMonth);
+        const hhVals = getDisplayValues(ledger.household, viewMode, meta.planStartMonth);
+        const emiVals = getDisplayValues(ledger.emi, viewMode, meta.planStartMonth);
+        const insVals = getDisplayValues(ledger.insurance, viewMode, meta.planStartMonth);
+        const savVals = getDisplayValues(ledger.savings, viewMode, meta.planStartMonth);
+        const freeVals = getDisplayValues(ledger.unallocatedSurplus, viewMode, meta.planStartMonth);
+
+        return cols.map((col, idx) => {
+            const i = viewMode === VIEW_MODES.MONTHLY ? col.idx : idx;
+            const outflows = (hhVals[i] || 0) + (emiVals[i] || 0) + (insVals[i] || 0);
+            return {
+                label: col.label,
+                isCurrent: col.isCurrent,
+                isStart: viewMode === VIEW_MODES.MONTHLY && col.idx === meta.planStartMonth,
+                netIncome: incomeVals[i] || 0,
+                taxAdjustment: taxVals[i] || 0,
+                adjustedIncome: adjIncomeVals[i] || 0,
+                outflows,
+                savings: savVals[i] || 0,
+                freeCashFlow: freeVals[i] || 0,
+            };
+        });
+    }, [viewMode, ledger, meta.currentMonth, meta.planStartMonth]);
+
+    const hasNonZeroTax = useMemo(
+        () => (ledger.taxAdjustment || []).some((v) => Math.round(v || 0) !== 0),
+        [ledger.taxAdjustment],
+    );
+
+    const ytdTotalsRow = useMemo(() => ({
+        adjustedIncome: computeYtdTotal(ledger.adjustedIncome, meta.planStartMonth, meta.currentMonth),
+        taxAdjustment: computeYtdTotal(ledger.taxAdjustment, meta.planStartMonth, meta.currentMonth),
+        outflows: computeYtdTotal(ledger.household, meta.planStartMonth, meta.currentMonth)
+            + computeYtdTotal(ledger.emi, meta.planStartMonth, meta.currentMonth)
+            + computeYtdTotal(ledger.insurance, meta.planStartMonth, meta.currentMonth),
+        savings: computeYtdTotal(ledger.savings, meta.planStartMonth, meta.currentMonth),
+        freeCashFlow: computeYtdTotal(ledger.unallocatedSurplus, meta.planStartMonth, meta.currentMonth),
+    }), [ledger, meta.planStartMonth, meta.currentMonth]);
+
+    const fullYearTotalsRow = useMemo(() => {
+        const sumAll = (arr) => (arr || []).reduce((s, v) => s + (v || 0), 0);
+        return {
+            adjustedIncome: sumAll(ledger.adjustedIncome),
+            taxAdjustment: sumAll(ledger.taxAdjustment),
+            outflows: sumAll(ledger.household) + sumAll(ledger.emi) + sumAll(ledger.insurance),
+            savings: sumAll(ledger.savings),
+            freeCashFlow: sumAll(ledger.unallocatedSurplus),
+        };
+    }, [ledger]);
 
     const handleInsightClick = (target) => {
         if (!target) return;
@@ -240,7 +208,36 @@ const YourMoneyFlowSection = () => {
 
     return (
         <div className="ymf-section">
-            <div className="ymf-hero card">
+            <div className="ymf-section-tabs" role="tablist" aria-label="Money Flow Report Sections">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSectionTab === 'money_flow'}
+                    className={`ymf-section-tab-btn ${activeSectionTab === 'money_flow' ? 'active' : ''}`}
+                    onClick={() => setActiveSectionTab('money_flow')}
+                >
+                    <span className="ymf-section-tab-title">Your Money Flow</span>
+                    <span className="ymf-section-tab-desc">
+                        How your money supports your family&apos;s life throughout this year
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSectionTab === 'life_journey'}
+                    className={`ymf-section-tab-btn ${activeSectionTab === 'life_journey' ? 'active' : ''}`}
+                    onClick={() => setActiveSectionTab('life_journey')}
+                >
+                    <span className="ymf-section-tab-title">Life Journey</span>
+                    <span className="ymf-section-tab-desc">
+                        Long-term yearly cash flow &amp; goal milestones till retirement
+                    </span>
+                </button>
+            </div>
+
+            {activeSectionTab === 'money_flow' && (
+                <div key="money_flow" role="tabpanel" className="ymf-tab-panel">
+                    <div className="ymf-hero card">
                 <div className="ymf-hero-top">
                     <div>
                         <h2 style={{ margin: 0, fontSize: '1.75rem' }}>Your Money Flow</h2>
@@ -265,202 +262,189 @@ const YourMoneyFlowSection = () => {
                         <div>
                             <h3 style={{ margin: 0 }}>Current Year Tracking Ledger</h3>
                             <p className="ymf-legend">
-                                Comprehensive accounting detail for your annual cash flow.
+                                Simple breakdown of how your income supports living costs, savings, and free cash flow.
                             </p>
                         </div>
-                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                            <div className="ymf-mobile-toggle-btn">
+                        <div className="ymf-view-toggle" role="group" aria-label="Ledger view">
+                            {VIEW_OPTIONS.map((opt) => (
                                 <button
+                                    key={opt.id}
                                     type="button"
-                                    className={`ymf-view-btn ${ledgerMobileView === 'card' ? 'active' : ''}`}
-                                    onClick={() => setLedgerMobileView('card')}
+                                    className={`ymf-view-btn ${viewMode === opt.id ? 'active' : ''}`}
+                                    onClick={() => setViewMode(opt.id)}
                                 >
-                                    Cards
+                                    {opt.label}
                                 </button>
-                                <button
-                                    type="button"
-                                    className={`ymf-view-btn ${ledgerMobileView === 'table' ? 'active' : ''}`}
-                                    onClick={() => setLedgerMobileView('table')}
-                                >
-                                    Table
-                                </button>
-                            </div>
-                            {viewMode === VIEW_MODES.MONTHLY && ledgerMobileView === 'table' && (
-                                <button
-                                    type="button"
-                                    className="ymf-view-btn"
-                                    style={{ border: '1px solid var(--border)', background: showAllMonthlyCols ? 'var(--bg-card)' : 'transparent' }}
-                                    onClick={() => setShowAllMonthlyCols((v) => !v)}
-                                >
-                                    {showAllMonthlyCols ? 'Focus current month' : 'Show all 12 months'}
-                                </button>
-                            )}
-                            <div className="ymf-view-toggle" role="group" aria-label="Ledger view">
-                                {VIEW_OPTIONS.map((opt) => (
-                                    <button
-                                        key={opt.id}
-                                        type="button"
-                                        className={`ymf-view-btn ${viewMode === opt.id ? 'active' : ''}`}
-                                        onClick={() => setViewMode(opt.id)}
-                                    >
-                                        {opt.label}
-                                    </button>
-                                ))}
-                            </div>
+                            ))}
                         </div>
                     </div>
                 </div>
 
-                {ledgerMobileView === 'card' && (
-                    <div className="ymf-mobile-card-grid">
-                        {ROW_GROUPS.map((group) => (
-                            <div key={group.id} className="ymf-mob-group-card">
-                                <div className="ymf-mob-group-header">
-                                    <span>{group.label}</span>
-                                </div>
-                                <div className="ymf-mob-group-body">
-                                    {group.rows.map((row) => {
-                                        const rawValues = ledger[row.field];
-                                        const currentVal = rawValues[meta.currentMonth];
-                                        const ytdValue = computeYtdTotal(
-                                            rawValues,
-                                            meta.planStartMonth,
-                                            meta.currentMonth,
-                                        );
-                                        const isResult = row.role === 'result';
-                                        const isSubtotal = row.role === 'subtotal';
+                {viewMode === 'summary' ? (
+                    <div className="ymf-lite-summary">
+                        <div className="ymf-period-pills" role="group" aria-label="Summary period">
+                            {[
+                                { id: 'now', label: `This Month (${meta.currentMonthLabel.slice(0, 3)})` },
+                                { id: 'ytd', label: `YTD (${ytdStartLabel}–${ytdEndLabel})` },
+                                { id: 'full', label: `Full Year (${meta.calendarYear})` },
+                            ].map((p) => (
+                                <button
+                                    key={p.id}
+                                    type="button"
+                                    className={`ymf-period-pill ${summaryPeriod === p.id ? 'active' : ''}`}
+                                    onClick={() => setSummaryPeriod(p.id)}
+                                >
+                                    {p.label}
+                                </button>
+                            ))}
+                        </div>
 
-                                        return (
-                                            <div
-                                                key={row.key}
-                                                className={[
-                                                    'ymf-mob-ledger-row',
-                                                    isSubtotal ? 'ymf-mob-subtotal' : '',
-                                                    isResult ? 'ymf-mob-result' : '',
-                                                ].filter(Boolean).join(' ')}
-                                            >
-                                                <div className="ymf-mob-row-title-wrap">
-                                                    <span className="ymf-mob-row-title">{row.label}</span>
-                                                </div>
-                                                <div className="ymf-mob-row-metrics">
-                                                    <div>
-                                                        <span className="ymf-mob-metric-lbl">Now ({meta.currentMonthLabel.slice(0, 3)})</span>
-                                                        <strong className={currentVal < 0 ? 'ymf-cell-negative' : ''}>
-                                                            {formatCell(currentVal)}
-                                                        </strong>
-                                                    </div>
-                                                    <div>
-                                                        <span className="ymf-mob-metric-lbl">YTD ({ytdStartLabel}–{ytdEndLabel})</span>
-                                                        <strong className={ytdValue < 0 ? 'ymf-cell-negative' : ''}>
-                                                            {formatCell(ytdValue)}
-                                                        </strong>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
+                        <div className="ymf-equation-grid">
+                            <div className="ymf-eq-card ymf-eq-income">
+                                <span className="ymf-eq-sign">(+)</span>
+                                <span className="ymf-eq-label">Net Income</span>
+                                <strong className="ymf-eq-value">{formatCell(summarySnapshot.adjustedIncome)}</strong>
+                                {summarySnapshot.taxAdj !== 0 && (
+                                    <span className="ymf-eq-note">
+                                        Includes {formatCell(summarySnapshot.taxAdj)} tax adjustment
+                                    </span>
+                                )}
+                            </div>
+
+                            <div className="ymf-eq-card ymf-eq-outflow">
+                                <span className="ymf-eq-sign">(−)</span>
+                                <span className="ymf-eq-label">Living &amp; Fixed Outflows</span>
+                                <strong className="ymf-eq-value">{formatCell(summarySnapshot.livingOutflows)}</strong>
+                                <div className="ymf-eq-sublist">
+                                    <span>Household: {formatCell(summarySnapshot.household)}</span>
+                                    <span>EMIs: {formatCell(summarySnapshot.emi)}</span>
+                                    <span>Insurance: {formatCell(summarySnapshot.insurance)}</span>
                                 </div>
                             </div>
-                        ))}
+
+                            <div className="ymf-eq-card ymf-eq-savings">
+                                <span className="ymf-eq-sign">(−)</span>
+                                <span className="ymf-eq-label">Savings &amp; Investments</span>
+                                <strong className="ymf-eq-value">{formatCell(summarySnapshot.savings)}</strong>
+                            </div>
+
+                            <div className={`ymf-eq-card ymf-eq-result ${summarySnapshot.freeCashFlow < 0 ? 'negative' : ''}`}>
+                                <span className="ymf-eq-sign">(=)</span>
+                                <span className="ymf-eq-label">Free Cash Flow</span>
+                                <strong className="ymf-eq-value">{formatCell(summarySnapshot.freeCashFlow)}</strong>
+                                <span className="ymf-eq-note">Unallocated surplus</span>
+                            </div>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="ymf-vertical-table-wrap">
+                        <table className="ymf-vertical-table">
+                            <thead>
+                                <tr>
+                                    <th>Period</th>
+                                    <th className="ymf-num-col">Net Income</th>
+                                    {hasNonZeroTax && <th className="ymf-num-col">Tax Adj.</th>}
+                                    <th className="ymf-num-col">Outflows</th>
+                                    <th className="ymf-num-col">Savings</th>
+                                    <th className="ymf-num-col">Free Cash Flow</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {verticalRows.map((r) => (
+                                    <tr key={r.label} className={r.isCurrent ? 'ymf-vrow-now' : ''}>
+                                        <td>
+                                            <span className="ymf-period-name">{r.label}</span>
+                                            {r.isCurrent && (
+                                                <span className="ymf-now-badge">
+                                                    <Calendar size={10} /> Current
+                                                </span>
+                                            )}
+                                            {r.isStart && !r.isCurrent && (
+                                                <span className="ymf-start-badge">Start</span>
+                                            )}
+                                        </td>
+                                        <td className="ymf-num-col">{formatCell(r.adjustedIncome)}</td>
+                                        {hasNonZeroTax && (
+                                            <td className={`ymf-num-col ${r.taxAdjustment < 0 ? 'ymf-cell-negative' : r.taxAdjustment > 0 ? 'ymf-cell-positive' : ''}`}>
+                                                {formatCell(r.taxAdjustment)}
+                                            </td>
+                                        )}
+                                        <td className="ymf-num-col">{formatCell(r.outflows)}</td>
+                                        <td className="ymf-num-col">{formatCell(r.savings)}</td>
+                                        <td className={`ymf-num-col ymf-vcell-result ${r.freeCashFlow < 0 ? 'ymf-cell-result-negative' : ''}`}>
+                                            {formatCell(r.freeCashFlow)}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                            <tfoot>
+                                <tr className="ymf-vrow-total">
+                                    <td>YTD ({ytdStartLabel}–{ytdEndLabel})</td>
+                                    <td className="ymf-num-col">{formatCell(ytdTotalsRow.adjustedIncome)}</td>
+                                    {hasNonZeroTax && <td className="ymf-num-col">{formatCell(ytdTotalsRow.taxAdjustment)}</td>}
+                                    <td className="ymf-num-col">{formatCell(ytdTotalsRow.outflows)}</td>
+                                    <td className="ymf-num-col">{formatCell(ytdTotalsRow.savings)}</td>
+                                    <td className={`ymf-num-col ymf-vcell-result ${ytdTotalsRow.freeCashFlow < 0 ? 'ymf-cell-result-negative' : ''}`}>
+                                        {formatCell(ytdTotalsRow.freeCashFlow)}
+                                    </td>
+                                </tr>
+                                <tr className="ymf-vrow-total">
+                                    <td>Full Year ({meta.calendarYear})</td>
+                                    <td className="ymf-num-col">{formatCell(fullYearTotalsRow.adjustedIncome)}</td>
+                                    {hasNonZeroTax && <td className="ymf-num-col">{formatCell(fullYearTotalsRow.taxAdjustment)}</td>}
+                                    <td className="ymf-num-col">{formatCell(fullYearTotalsRow.outflows)}</td>
+                                    <td className="ymf-num-col">{formatCell(fullYearTotalsRow.savings)}</td>
+                                    <td className={`ymf-num-col ymf-vcell-result ${fullYearTotalsRow.freeCashFlow < 0 ? 'ymf-cell-result-negative' : ''}`}>
+                                        {formatCell(fullYearTotalsRow.freeCashFlow)}
+                                    </td>
+                                </tr>
+                            </tfoot>
+                        </table>
                     </div>
                 )}
+            </div>
 
-                <div className={`ymf-table-scroll ${ledgerMobileView === 'card' ? 'ymf-hide-mobile-card' : ''}`} ref={scrollRef}>
-                    <table className="ymf-table">
-                        <thead>
-                            <tr>
-                                <th className="ymf-sticky-col ymf-th-label">Category (₹)</th>
-                                {columns.map((col) => (
-                                    <th
-                                        key={col.label}
-                                        className={[
-                                            col.isCurrent ? 'ymf-col-now' : '',
-                                            viewMode === VIEW_MODES.MONTHLY
-                                                && col.idx === meta.planStartMonth
-                                                && !col.isCurrent
-                                                ? 'ymf-col-plan-start'
-                                                : '',
-                                        ].filter(Boolean).join(' ')}
-                                    >
-                                        <span className="ymf-col-label">{col.label}</span>
-                                        {col.isCurrent && (
-                                            <span className="ymf-now-badge">
-                                                <Calendar size={10} />
-                                                Current
-                                            </span>
-                                        )}
-                                        {viewMode === VIEW_MODES.MONTHLY
-                                            && col.idx === meta.planStartMonth
-                                            && !col.isCurrent && (
-                                            <span className="ymf-start-badge">Start</span>
-                                        )}
-                                    </th>
-                                ))}
-                                <th className="ymf-col-ytd">
-                                    <span className="ymf-col-label">YTD</span>
-                                    <span className="ymf-ytd-sub">{ytdStartLabel}–{ytdEndLabel}</span>
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {ROW_GROUPS.map((group) => (
-                                <React.Fragment key={group.id}>
-                                    <GroupHeaderRow label={group.label} colSpan={totalDataCols} />
-                                    {group.rows.map((row) => {
-                                        const rawValues = ledger[row.field];
-                                        const displayValues = getDisplayValues(
-                                            rawValues,
-                                            viewMode,
-                                            meta.planStartMonth,
-                                        );
-                                        const filteredDisplayValues = viewMode === VIEW_MODES.MONTHLY && !showAllMonthlyCols
-                                            ? columns.map((c) => displayValues[c.idx])
-                                            : displayValues;
-                                        const ytdValue = computeYtdTotal(
-                                            rawValues,
-                                            meta.planStartMonth,
-                                            meta.currentMonth,
-                                        );
-                                        return (
-                                            <LedgerRow
-                                                key={row.key}
-                                                label={row.label}
-                                                values={filteredDisplayValues}
-                                                ytdValue={ytdValue}
-                                                role={row.role}
-                                                highlightNonZero={row.highlightNonZero}
-                                                columns={columns}
-                                                planStartMonth={meta.planStartMonth}
-                                                viewMode={viewMode}
-                                            />
-                                        );
-                                    })}
-                                </React.Fragment>
-                            ))}
-                        </tbody>
-                    </table>
+                    <div className="card ymf-note-card">
+                        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
+                            <Info size={18} style={{ color: 'var(--primary)', flexShrink: 0, marginTop: '2px' }} />
+                            <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.6 }}>
+                                <strong>Tax adjustment:</strong> {TAX_ADJUSTMENT_NOTE}
+                            </p>
+                        </div>
+                    </div>
+
+                    <InvestSurplusReportContent isB2B={isB2B} />
                 </div>
-            </div>
+            )}
 
-            <div className="card ymf-note-card">
-                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-                    <Info size={18} style={{ color: 'var(--primary)', flexShrink: 0, marginTop: '2px' }} />
-                    <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.6 }}>
-                        <strong>Tax adjustment:</strong> {TAX_ADJUSTMENT_NOTE}
-                    </p>
+            {activeSectionTab === 'life_journey' && (
+                <div key="life_journey" role="tabpanel" className="ymf-tab-panel">
+                    <LifeJourneySection />
                 </div>
-            </div>
-
-            <div className="ymf-section-divider" aria-hidden="true">
-                <span className="ymf-section-divider-line" />
-            </div>
-
-            <LifeJourneySection />
-
-            <InvestSurplusReportContent />
+            )}
 
             <style>{`
                 .ymf-section { display: flex; flex-direction: column; gap: 1.5rem; padding: 0 1rem; }
+                .ymf-section-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }
+                .ymf-section-tab-btn {
+                    display: flex; flex-direction: column; gap: 0.25rem;
+                    padding: 1rem 1.2rem; border-radius: 12px;
+                    border: 1.5px solid var(--border); background: #f8fafc;
+                    text-align: left; cursor: pointer;
+                    transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+                }
+                .ymf-section-tab-btn:hover { border-color: #cbd5e1; background: #ffffff; transform: translateY(-1px); }
+                .ymf-section-tab-btn.active {
+                    border-color: var(--primary, #2563eb);
+                    background: #ffffff;
+                    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.12);
+                }
+                .ymf-section-tab-title { font-size: 0.95rem; font-weight: 700; color: var(--text-main); }
+                .ymf-section-tab-desc { font-size: 0.8rem; color: var(--text-muted); line-height: 1.4; }
+                .ymf-tab-panel { display: flex; flex-direction: column; gap: 1.5rem; }
+                @media (max-width: 640px) {
+                    .ymf-section-tabs { grid-template-columns: 1fr; }
+                }
                 .ymf-hero { padding: 1.5rem; background: linear-gradient(135deg, rgba(37,99,235,0.06), rgba(16,185,129,0.04)); }
                 .ymf-hero-top { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
                 .ymf-badges { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
@@ -580,6 +564,32 @@ const YourMoneyFlowSection = () => {
                 .ymf-mob-row-title { font-size: 0.88rem; font-weight: 600; color: var(--text-main); }
                 .ymf-mob-row-metrics { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.82rem; }
                 .ymf-mob-metric-lbl { display: block; font-size: 0.7rem; color: var(--text-muted); }
+
+                .ymf-lite-summary { display: flex; flex-direction: column; gap: 1rem; margin-top: 0.75rem; }
+                .ymf-period-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+                .ymf-period-pill { padding: 0.4rem 0.85rem; border-radius: 999px; border: 1px solid var(--border); background: #f8fafc; color: var(--text-muted); font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: all 0.15s ease; }
+                .ymf-period-pill.active { background: var(--primary, #2563eb); color: #fff; border-color: var(--primary, #2563eb); }
+                .ymf-equation-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.85rem; }
+                .ymf-eq-card { display: flex; flex-direction: column; gap: 0.3rem; padding: 1rem; border-radius: 12px; border: 1px solid var(--border); background: #f8fafc; }
+                .ymf-eq-sign { font-size: 0.74rem; font-weight: 700; color: var(--text-muted); }
+                .ymf-eq-label { font-size: 0.84rem; font-weight: 600; color: var(--text-muted); }
+                .ymf-eq-value { font-size: 1.25rem; font-weight: 800; color: var(--text-main); }
+                .ymf-eq-note { font-size: 0.76rem; color: var(--text-muted); }
+                .ymf-eq-sublist { display: flex; flex-direction: column; gap: 0.2rem; margin-top: 0.25rem; font-size: 0.76rem; color: var(--text-muted); }
+                .ymf-eq-result { background: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.35); }
+                .ymf-eq-result .ymf-eq-value { color: #059669; }
+                .ymf-eq-result.negative { background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.35); }
+                .ymf-eq-result.negative .ymf-eq-value { color: #dc2626; }
+
+                .ymf-vertical-table-wrap { overflow-x: auto; margin-top: 0.75rem; }
+                .ymf-vertical-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+                .ymf-vertical-table th, .ymf-vertical-table td { padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+                .ymf-vertical-table th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); background: #f8fafc; }
+                .ymf-vertical-table th.ymf-num-col, .ymf-vertical-table td.ymf-num-col { text-align: right; font-variant-numeric: tabular-nums; }
+                .ymf-period-name { font-weight: 600; color: var(--text-main); margin-right: 0.45rem; }
+                .ymf-vrow-now { background: rgba(37, 99, 235, 0.06); }
+                .ymf-vrow-total td { font-weight: 700; background: #f8fafc; border-top: 2px solid var(--border); }
+                .ymf-vcell-result { font-weight: 700; color: #059669; }
 
                 @media (max-width: 640px) {
                     .ymf-mobile-toggle-btn { display: flex; }

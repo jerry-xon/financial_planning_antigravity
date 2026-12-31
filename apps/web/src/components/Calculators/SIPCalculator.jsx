@@ -1,22 +1,25 @@
 import React, { useEffect, useMemo, useCallback } from 'react';
 import { TrendingUp, Wallet, Calculator, Clock } from 'lucide-react';
 import { useFinancialPlan } from '../../contexts/FinancialPlanContext';
+import { getSavingsMonthlyAmount } from '../DetailedFlow/savingsDetailSync';
 import CurrencyInput from '../common/CurrencyInput';
 import PercentageInput from '../common/PercentageInput';
 import YearsInput from '../common/YearsInput';
 import WhatIfExplorer from './WhatIfExplorer';
 
-export const computeSIPData = (currentYear, monthlySIP, expectedReturns, tenureYears, currentValue, events, proposedSIPs, goalMappings = {}, goals = []) => {
+export const computeSIPData = (currentYear, monthlySIP, expectedReturns, tenureYears, currentValue, events, proposedSIPs, goalMappings = {}, goals = [], startMonth = 1) => {
     let results = [];
     let runningBalance = currentValue;
     let runningSIP = monthlySIP;
+    const clampedStartMonth = Math.min(Math.max(parseInt(startMonth, 10) || 1, 1), 12);
 
     for (let relativeYear = 1; relativeYear <= tenureYears; relativeYear++) {
         let yearlyInvestment = 0;
         let yearlyWithdrawal = 0;
         const actualYear = currentYear + relativeYear - 1;
+        const firstMonth = relativeYear === 1 ? clampedStartMonth : 1;
 
-        // Auto Roadmap Goal Withdrawals (Triggered in Month 1 of that year)
+        // Auto Roadmap Goal Withdrawals (Triggered at year-end, Month 12, matching 4 Grow year-end corpus)
         let totalRoadmapWithdrawalThisYear = 0;
         goals.forEach(g => {
             const goalYear = currentYear + Math.round(parseFloat(g.yearsToGoal) || 0);
@@ -28,7 +31,7 @@ export const computeSIPData = (currentYear, monthlySIP, expectedReturns, tenureY
             }
         });
 
-        for (let month = 1; month <= 12; month++) {
+        for (let month = firstMonth; month <= 12; month++) {
             // 1. Manual / what-if increments (permanent monthly SIP step-up)
             const increments = events.filter(e => e.type === 'increment' && parseInt(e.month) === month && parseInt(e.year) === actualYear);
             increments.forEach(inc => {
@@ -38,13 +41,13 @@ export const computeSIPData = (currentYear, monthlySIP, expectedReturns, tenureY
             // 2. Proposed SIPs from Allocation Module
             const autoSIPs = proposedSIPs.filter(s => parseInt(s.startYear) === actualYear && parseInt(s.startMonth) === month);
             autoSIPs.forEach(s => {
-                runningSIP += (parseFloat(s.amount) / 12) || 0;
+                runningSIP += Math.round((parseFloat(s.amount) || 0) / 12);
             });
 
-            // 3. Withdrawals (Manual/what-if + Auto Roadmap mapped in January)
+            // 3. Withdrawals (Manual/what-if + Auto Roadmap mapped at year-end Month 12)
             const withdrawals = events.filter(e => e.type === 'withdrawal' && parseInt(e.month) === month && parseInt(e.year) === actualYear);
             let currentMonthWithdrawal = withdrawals.reduce((sum, w) => sum + (parseFloat(w.amount) || 0), 0);
-            if (month === 1) {
+            if (month === 12) {
                 currentMonthWithdrawal += totalRoadmapWithdrawalThisYear;
             }
 
@@ -97,7 +100,10 @@ const SIPCalculator = ({ calculatorKey = "sip" }) => {
         return yearsRemaining > 0 ? yearsRemaining : 0;
     };
 
-    const defaultSIP = parseFloat(expenseCategories?.savings?.sip?.amount !== undefined ? expenseCategories.savings.sip.amount : expenseCategories?.savings?.sip) || 0;
+    const rawSip = expenseCategories?.savings?.sip;
+    const defaultSIP = Array.isArray(rawSip)
+        ? rawSip.reduce((sum, item) => sum + getSavingsMonthlyAmount(item), 0)
+        : getSavingsMonthlyAmount(rawSip);
     const defaultCorpus = parseFloat(assetCategories?.investments?.mutualFunds) || parseFloat(assetCategories?.equity?.mfEquity) || parseFloat(assetCategories?.equity?.stocks) || 0;
     const defaultTenure = getYearsToRetire() || 10;
 
@@ -135,12 +141,12 @@ const SIPCalculator = ({ calculatorKey = "sip" }) => {
 
     // Baseline projection: modules + PYMTW only (ignore saved free-form increments)
     const calculationData = useMemo(() => {
-        return computeSIPData(currentYear, monthlySIP, rateNum, tenureNum, currentValue, [], proposedSIPs, goalMappings, goals);
-    }, [monthlySIP, rateNum, tenureNum, currentValue, currentYear, proposedSIPs, goalMappings, goals]);
+        return computeSIPData(currentYear, monthlySIP, rateNum, tenureNum, currentValue, [], proposedSIPs, goalMappings, goals, currentMonth);
+    }, [monthlySIP, rateNum, tenureNum, currentValue, currentYear, currentMonth, proposedSIPs, goalMappings, goals]);
 
     const runProjection = useCallback((events) => {
-        return computeSIPData(currentYear, monthlySIP, rateNum, tenureNum, currentValue, events, proposedSIPs, goalMappings, goals);
-    }, [currentYear, monthlySIP, rateNum, tenureNum, currentValue, proposedSIPs, goalMappings, goals]);
+        return computeSIPData(currentYear, monthlySIP, rateNum, tenureNum, currentValue, events, proposedSIPs, goalMappings, goals, currentMonth);
+    }, [currentYear, currentMonth, monthlySIP, rateNum, tenureNum, currentValue, proposedSIPs, goalMappings, goals]);
 
     const maxYear = currentYear + Math.max(tenureNum, 1) - 1;
     const hasLinkedItems = proposedSIPs.length > 0 || goals.some(g => {
@@ -218,7 +224,7 @@ const SIPCalculator = ({ calculatorKey = "sip" }) => {
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                                             <label style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase' }}>Amount (₹)</label>
-                                            <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>₹{(parseFloat(s.amount) / 12).toLocaleString('en-IN')} / mo</div>
+                                            <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>₹{Math.round((parseFloat(s.amount) || 0) / 12).toLocaleString('en-IN')} / mo</div>
                                         </div>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                                             <label style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase' }}>Starts</label>
@@ -322,8 +328,8 @@ const SIPCalculator = ({ calculatorKey = "sip" }) => {
                                                 background: idx % 2 === 0 ? 'transparent' : '#fcfcfc'
                                             }}>
                                                 <td style={{ padding: '1rem 1.25rem', fontWeight: 700, color: 'var(--primary)', fontSize: '1.1rem' }}>{row.year}</td>
-                                                <td style={{ padding: '1rem 1.25rem', textAlign: 'right' }}>₹{row.monthlyInvestment.toLocaleString('en-IN')}</td>
-                                                <td style={{ padding: '1rem 1.25rem', textAlign: 'right' }}>₹{row.annualInvestment.toLocaleString('en-IN')}</td>
+                                                <td style={{ padding: '1rem 1.25rem', textAlign: 'right' }}>₹{Math.round(row.monthlyInvestment).toLocaleString('en-IN')}</td>
+                                                <td style={{ padding: '1rem 1.25rem', textAlign: 'right' }}>₹{Math.round(row.annualInvestment).toLocaleString('en-IN')}</td>
                                                 <td style={{ padding: '1rem 1.25rem', textAlign: 'right', fontWeight: 600 }}>₹{Math.round(row.endValueBeforeWithdrawal).toLocaleString('en-IN')}</td>
                                                 <td style={{ padding: '1rem 1.25rem', textAlign: 'right', color: '#e11d48', fontWeight: 500 }}>
                                                     {row.withdrawal > 0 ? `₹${row.withdrawal.toLocaleString('en-IN')}` : '-'}

@@ -1,6 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import { Plus, Trash2, Edit2, TrendingUp, ArrowUpRight } from 'lucide-react';
-import { useWealthSnapshotQuestions } from '../../../../apps/web/src/components/DetailedFlow/useWealthSnapshotQuestions';
+import { useFinancialPlan } from '../../lib/PartnerPlanContext';
 import InvestmentDetailsModal from '../../../../apps/web/src/components/CashFlowModule/InvestmentDetailsModal';
 import CurrencyInput from '../../../../apps/web/src/components/common/CurrencyInput';
 
@@ -67,20 +67,89 @@ const RETIREMENT_FIELDS = [
 ];
 
 const B2BBreakdownAssets = ({ onOpenMutualFunds, onOpenStocks }) => {
-  const {
-    assetCategories,
-    handleAssetChange,
-    activeFdModal,
-    setActiveFdModal,
-    handleFdSave,
-    activeFdInitialData,
-    fdInstances,
-    openFd,
-    addFd,
-    addCustomAsset,
-    updateCustomAsset,
-    removeCustomAsset,
-  } = useWealthSnapshotQuestions();
+  const { income, setIncome, assetCategories, setAssetCategories } = useFinancialPlan();
+  const [activeFdModal, setActiveFdModal] = useState(null);
+
+  const handleAssetChange = useCallback(
+    (category, key, value) => {
+      setAssetCategories((prev) => ({
+        ...prev,
+        [category]: { ...(prev[category] || {}), [key]: value },
+      }));
+    },
+    [setAssetCategories],
+  );
+
+  const rawFd = assetCategories.investments?.fixedDeposit;
+  const fdInstances = useMemo(
+    () => (Array.isArray(rawFd) ? rawFd : rawFd ? [rawFd] : []),
+    [rawFd],
+  );
+
+  const openFd = useCallback((index) => {
+    setActiveFdModal({ index });
+  }, []);
+
+  const addFd = useCallback(() => {
+    const nextIndex = fdInstances.length;
+    setAssetCategories((prev) => ({
+      ...prev,
+      investments: {
+        ...(prev.investments || {}),
+        fixedDeposit: [...fdInstances, ''],
+      },
+    }));
+    setActiveFdModal({ index: nextIndex });
+  }, [fdInstances, setAssetCategories]);
+
+  const handleFdSave = useCallback(
+    (configuredData) => {
+      if (!activeFdModal) return;
+      const { index } = activeFdModal;
+      setAssetCategories((prev) => {
+        const raw = prev.investments?.fixedDeposit;
+        const arr = Array.isArray(raw) ? [...raw] : raw ? [raw] : [];
+        arr[index] = configuredData;
+        return {
+          ...prev,
+          investments: { ...(prev.investments || {}), fixedDeposit: arr },
+        };
+      });
+      setActiveFdModal(null);
+    },
+    [activeFdModal, setAssetCategories],
+  );
+
+  const activeFdInitialData = activeFdModal ? fdInstances[activeFdModal.index] : null;
+
+  const addCustomAsset = useCallback(() => {
+    setAssetCategories((prev) => ({
+      ...prev,
+      custom: [...(Array.isArray(prev.custom) ? prev.custom : []), { label: '', value: '' }],
+    }));
+  }, [setAssetCategories]);
+
+  const updateCustomAsset = useCallback(
+    (index, field, val) => {
+      setAssetCategories((prev) => {
+        const custom = Array.isArray(prev.custom) ? [...prev.custom] : [];
+        custom[index] = { ...(custom[index] || {}), [field]: val };
+        return { ...prev, custom };
+      });
+    },
+    [setAssetCategories],
+  );
+
+  const removeCustomAsset = useCallback(
+    (index) => {
+      setAssetCategories((prev) => {
+        const custom = Array.isArray(prev.custom) ? [...prev.custom] : [];
+        custom.splice(index, 1);
+        return { ...prev, custom };
+      });
+    },
+    [setAssetCategories],
+  );
 
   const investments = assetCategories.investments || {};
   const breakdown = investments.mutualFundsBreakdown || {};
@@ -98,6 +167,68 @@ const B2BBreakdownAssets = ({ onOpenMutualFunds, onOpenStocks }) => {
   const totalMfPortfolio = Number(investments.mutualFunds) || (sipCorpusTotal + lumpsumTotal);
   const equityHoldings = Array.isArray(investments.equityHoldings) ? investments.equityHoldings : [];
   const totalEquityPortfolio = Number(investments.equity) || 0;
+
+  const availableSwpFunds = useMemo(() => {
+    const list = [];
+    (Array.isArray(breakdown.sip) ? breakdown.sip : []).forEach((h, idx) => {
+      const corpus = computeHoldingValue(h);
+      const name = h?.schemeName || h?.fundName || `Mutual Fund SIP #${idx + 1}`;
+      if (corpus > 0 || h?.schemeName) {
+        list.push({ fundKey: `sip-${idx}`, fundName: name, corpus });
+      }
+    });
+    (Array.isArray(breakdown.lumpsum) ? breakdown.lumpsum : []).forEach((h, idx) => {
+      const corpus = computeHoldingValue(h);
+      const name = h?.schemeName || h?.fundName || `Mutual Fund Lumpsum #${idx + 1}`;
+      if (corpus > 0 || h?.schemeName) {
+        list.push({ fundKey: `lumpsum-${idx}`, fundName: name, corpus });
+      }
+    });
+    return list;
+  }, [breakdown.sip, breakdown.lumpsum]);
+
+  const swpPlans = Array.isArray(investments.swpPlans) ? investments.swpPlans : [];
+
+  const updateSwpPlans = (nextPlans) => {
+    handleAssetChange('investments', 'swpPlans', nextPlans);
+    const customCorpusTotal = nextPlans
+      .filter((p) => p.fundKey === 'custom')
+      .reduce((sum, p) => sum + (parseFloat(p.customCorpus) || 0), 0);
+    handleAssetChange('investments', 'swp', customCorpusTotal > 0 ? String(Math.round(customCorpusTotal)) : '');
+
+    const totalMonthlySwp = nextPlans.reduce(
+      (sum, p) => sum + (parseFloat(p.monthlyWithdrawal) || 0),
+      0,
+    );
+    setIncome((prev) => ({
+      ...prev,
+      swp: totalMonthlySwp > 0 ? String(Math.round(totalMonthlySwp)) : '',
+    }));
+  };
+
+  const addSwpPlan = () => {
+    const firstFund = availableSwpFunds[0];
+    updateSwpPlans([
+      ...swpPlans,
+      {
+        id: `swp-${Date.now()}`,
+        fundKey: firstFund ? firstFund.fundKey : 'custom',
+        fundName: firstFund ? firstFund.fundName : 'Other / Custom Fund',
+        corpus: firstFund ? firstFund.corpus : 0,
+        customCorpus: '',
+        monthlyWithdrawal: '',
+      },
+    ]);
+  };
+
+  const updateSwpRow = (idx, patch) => {
+    const next = swpPlans.map((row, i) => (i === idx ? { ...row, ...patch } : row));
+    updateSwpPlans(next);
+  };
+
+  const removeSwpRow = (idx) => {
+    updateSwpPlans(swpPlans.filter((_, i) => i !== idx));
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem', paddingBottom: '2rem' }}>
@@ -239,6 +370,133 @@ const B2BBreakdownAssets = ({ onOpenMutualFunds, onOpenStocks }) => {
               </button>
             )}
           </div>
+        </div>
+
+        {/* ── SWP (Systematic Withdrawal Plan): Select from Invested Funds ── */}
+        <div
+          style={{
+            marginTop: '1rem',
+            padding: '1rem',
+            border: '1px solid #bae6fd',
+            borderRadius: '10px',
+            background: '#f0f9ff',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.35rem' }}>
+            <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+              SWP (Systematic Withdrawal Plan)
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={addSwpPlan}
+              style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
+            >
+              <Plus size={14} style={{ marginRight: '0.25rem', verticalAlign: 'middle' }} /> Add SWP Fund
+            </button>
+          </div>
+          <p style={{ fontSize: '0.78rem', color: '#475569', margin: '0 0 0.85rem 0' }}>
+            Select invested Mutual Fund scheme(s) from which SWP withdrawals are made. Existing MF corpus is not double-counted in Assets; total monthly withdrawal is added to Income.
+          </p>
+
+          {swpPlans.length === 0 ? (
+            <p style={{ fontSize: '0.82rem', color: '#64748b', margin: 0 }}>
+              No SWP plans configured. Click &ldquo;Add SWP Fund&rdquo; to link an invested fund.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {swpPlans.map((row, idx) => (
+                <div
+                  key={row.id || idx}
+                  style={{
+                    padding: '0.75rem',
+                    borderRadius: '8px',
+                    background: '#fff',
+                    border: '1px solid #cbd5e1',
+                    display: 'grid',
+                    gridTemplateColumns: row.fundKey === 'custom'
+                      ? 'minmax(180px, 1.4fr) minmax(130px, 1fr) minmax(130px, 1fr) auto'
+                      : 'minmax(200px, 1.6fr) minmax(150px, 1fr) auto',
+                    gap: '0.75rem',
+                    alignItems: 'end',
+                  }}
+                >
+                  <div>
+                    <label style={{ fontSize: '0.76rem', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
+                      Invested Fund
+                    </label>
+                    <select
+                      className="conversational-input"
+                      value={row.fundKey || 'custom'}
+                      onChange={(e) => {
+                        const selectedKey = e.target.value;
+                        const matched = availableSwpFunds.find((f) => f.fundKey === selectedKey);
+                        updateSwpRow(idx, {
+                          fundKey: selectedKey,
+                          fundName: matched ? matched.fundName : 'Other / Custom Fund',
+                          corpus: matched ? matched.corpus : 0,
+                          ...(selectedKey !== 'custom' ? { customCorpus: '' } : {}),
+                        });
+                      }}
+                      style={{ width: '100%', padding: '0.5rem 0.6rem', fontSize: '0.85rem' }}
+                    >
+                      {availableSwpFunds.map((f) => (
+                        <option key={f.fundKey} value={f.fundKey}>
+                          {f.fundName} ({formatInr(f.corpus)})
+                        </option>
+                      ))}
+                      <option value="custom">Other / Custom Fund</option>
+                    </select>
+                  </div>
+
+                  {row.fundKey === 'custom' && (
+                    <div>
+                      <label style={{ fontSize: '0.76rem', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
+                        Custom Corpus (₹)
+                      </label>
+                      <CurrencyInput
+                        className="conversational-input"
+                        placeholder="0"
+                        value={row.customCorpus ?? ''}
+                        onValueChange={(v) => updateSwpRow(idx, { customCorpus: toStored(v) })}
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label style={{ fontSize: '0.76rem', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
+                      Monthly Withdrawal (₹/mo)
+                    </label>
+                    <CurrencyInput
+                      className="conversational-input"
+                      placeholder="0"
+                      value={row.monthlyWithdrawal ?? ''}
+                      onValueChange={(v) => updateSwpRow(idx, { monthlyWithdrawal: toStored(v) })}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => removeSwpRow(idx)}
+                    aria-label="Remove SWP row"
+                    style={{
+                      border: '1px solid #fecaca',
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      borderRadius: '8px',
+                      padding: '0.5rem',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Fixed Deposits (FD) */}

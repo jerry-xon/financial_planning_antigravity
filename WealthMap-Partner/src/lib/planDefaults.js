@@ -128,7 +128,7 @@ export function emptyPlanPayload({ fullName = '', phone = '' } = {}) {
       vehicles: { idv: '' },
       valuables: { gold: '', art: '' },
       cash: { savings: '', cashInHand: '' },
-      investments: { equity: '', mutualFunds: '', fixedDeposit: '', recurringDeposit: '' },
+      investments: { equity: '', mutualFunds: '', fixedDeposit: '', recurringDeposit: '', swp: '', swpPlans: [] },
       insurance: { savingPlans: '', ulip: '' },
       retirement: { epf: '', ppf: '', nps: '' },
       others: { other: '' },
@@ -159,6 +159,7 @@ export function emptyPlanPayload({ fullName = '', phone = '' } = {}) {
     summaryHealthCover: '',
     hasSpouseIncome: false,
     hasEMI: false,
+    planStartMonth: new Date().getMonth(),
   };
 }
 
@@ -225,6 +226,12 @@ export function planFromDb(plan) {
     summaryLifeCover: plan.summary_life_cover ?? '',
     summaryHealthCover: plan.summary_health_cover ?? '',
     currentYearLedger: plan.current_year_ledger,
+    planStartMonth:
+      plan.plan_start_month !== undefined &&
+      plan.plan_start_month !== null &&
+      !Number.isNaN(parseInt(plan.plan_start_month, 10))
+        ? Math.min(Math.max(parseInt(plan.plan_start_month, 10), 0), 11)
+        : new Date().getMonth(),
     investmentAllocations: plan.investment_allocations,
     goalMappings: plan.goal_mappings,
     hasSpouseIncome: !!(plan.income?.spouse && Number(plan.income.spouse) > 0),

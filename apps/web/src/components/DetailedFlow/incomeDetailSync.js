@@ -207,6 +207,7 @@ export function normalizeIncomeState(income = {}) {
         spouseOther: loaded.spouseOther ?? '',
         summarySelfInHand: loaded.summarySelfInHand ?? '',
         summarySpouseInHand: loaded.summarySpouseInHand ?? '',
+        swp: loaded.swp ?? '',
         selfDetail: { ...createEmptyIncomeDetail(), ...(loaded.selfDetail || {}) },
         spouseDetail: { ...createEmptyIncomeDetail(), ...(loaded.spouseDetail || {}) },
     };

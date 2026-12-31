@@ -496,19 +496,16 @@ describe('buildTrackSurplusAllocationReport', () => {
         const report = buildTrackSurplusAllocationReport(input);
         const card = report.goalCards[0];
         const ids = card.scenario.composition.map((item) => item.id);
-        const surplus = card.scenario.composition.find(
-            (item) => item.id === FUTURE_SURPLUS_AVENUE_ID,
-        );
         const sip = card.scenario.composition.find((item) => item.id === 'sip');
 
-        expect(ids.slice(0, 2)).toEqual([FUTURE_SURPLUS_AVENUE_ID, 'sip']);
-        expect(surplus.amount).toBe(200000);
-        expect(sip.amount).toBe(300000);
-        expect(card.editableAvenues[0].id).toBe(FUTURE_SURPLUS_AVENUE_ID);
+        expect(ids).toEqual(['sip']);
+        expect(card.futureSurplusUsed).toBe(0);
+        expect(sip.amount).toBe(500000);
+        expect(card.editableAvenues.map((a) => a.id)).not.toContain(FUTURE_SURPLUS_AVENUE_ID);
         expect(card.scenario.projectedWealth).toBe(card.goalAmount);
     });
 
-    it('honours a saved surplus override and reallocates the balance to SIP', () => {
+    it('ignores uncommitted future surplus even when legacy futureSurplus mapping exists', () => {
         const report = buildTrackSurplusAllocationReport(reportInputs({
             goals: [{
                 id: 'goal',
@@ -536,16 +533,9 @@ describe('buildTrackSurplusAllocationReport', () => {
         );
         const sip = card.scenario.composition.find((item) => item.id === 'sip');
 
-        expect(surplus.amount).toBe(100000);
+        expect(surplus).toBeUndefined();
+        expect(card.futureSurplusUsed).toBe(0);
         expect(sip.amount).toBe(400000);
-        expect(card.residualBreakdown.lines.find((l) => l.id === 'pool')).toMatchObject({
-            id: 'pool',
-            amount: 200000,
-        });
-        expect(card.residualBreakdown.lines.find((l) => l.id === 'remaining')).toMatchObject({
-            id: 'remaining',
-            amount: 100000,
-        });
     });
 
     it('exposes a per-goal residual breakdown with surplus collapsed till goal year', () => {
@@ -602,11 +592,11 @@ describe('buildTrackSurplusAllocationReport', () => {
         const maturityYear = AS_OF_YEAR + 2;
         const maturityRow = report.futureSurplus.timeline.find((row) => row.year === maturityYear);
 
-        // The maturity lands four years before the goal, so it can only help via the pool.
+        // Uncommitted future surplus pool does not fund goals.
         expect(maturityRow.maturityAdded).toBe(350000);
-        expect(house.futureSurplusUsed).toBeGreaterThan(350000);
+        expect(house.futureSurplusUsed).toBe(0);
         expect(house.scenario.composition
-            .some((c) => c.id === FUTURE_SURPLUS_AVENUE_ID)).toBe(true);
+            .some((c) => c.id === FUTURE_SURPLUS_AVENUE_ID)).toBe(false);
     });
 
     it('handles empty plans, empty journey and no goals', () => {

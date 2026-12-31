@@ -42,7 +42,7 @@ const ROUTE_PATH = 'M 48 168 C 110 40, 170 200, 240 112 S 340 36, 400 128 S 470 
 const MAP_VIEWBOX = { w: 640, h: 220 };
 
 const mappingsEqual = (a = {}, b = {}) => {
-    const keys = [FUTURE_SURPLUS_AVENUE_ID, 'sip', 'equity', 'lumpsum'];
+    const keys = ['sip', 'equity', 'lumpsum'];
     return keys.every((key) => Math.round(a[key] || 0) === Math.round(b[key] || 0));
 };
 
@@ -348,7 +348,7 @@ const WealthMilestone = ({ scenario, accent }) => {
                 <div className="ymm-milestone-label">{scenario.label}</div>
                 <div className="ymm-milestone-figures" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px' }}>
                     <div>
-                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted, #64748b)' }}>Total Surplus Pool</span>
+                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted, #64748b)' }}>Total Available Corpus</span>
                         <strong style={{ color: 'var(--text-main, #0f172a)', fontVariantNumeric: 'tabular-nums' }}>
                             {formatCurrency(poolAvailable)}
                         </strong>
@@ -361,7 +361,7 @@ const WealthMilestone = ({ scenario, accent }) => {
                     </div>
                     <div>
                         <span style={{ fontSize: '0.78rem', color: 'var(--text-muted, #64748b)' }}>
-                            {covered ? 'Surplus Remaining After Goal' : 'Remaining Shortfall'}
+                            {covered ? 'Corpus Remaining After Goal' : 'Remaining Shortfall'}
                         </span>
                         <strong className={covered ? 'ymm-gap-clear' : 'ymm-gap-open'} style={{ fontVariantNumeric: 'tabular-nums' }}>
                             {covered ? formatCurrency(surplusRemaining) : formatCurrency(scenario.remainingGap)}
@@ -627,6 +627,7 @@ const GoalCard = ({
     onSave,
     cardRef,
     isCustomized,
+    onOpenCalculator,
 }) => {
     const accent = goal.accent;
     const scenario = goal.scenario || goal.scenarios?.[SCENARIO_WEALTH];
@@ -727,7 +728,31 @@ const GoalCard = ({
                 accent={accent}
             />
 
-            <SurplusMathRibbon breakdown={goal.residualBreakdown} />
+            {onOpenCalculator && (scenario.composition || []).some((c) => ['sip', 'equity', 'lumpsum', 'ppf', 'nps', 'fd', 'rd'].includes(c.id)) && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '0.5rem 0 0.75rem' }}>
+                    {(scenario.composition || [])
+                        .filter((c) => ['sip', 'equity', 'lumpsum', 'ppf', 'nps', 'fd', 'rd'].includes(c.id))
+                        .map((c) => (
+                            <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => onOpenCalculator(c.id)}
+                                style={{
+                                    padding: '0.28rem 0.65rem',
+                                    borderRadius: '999px',
+                                    border: '1px solid #bae6fd',
+                                    background: '#f0f9ff',
+                                    color: '#0369a1',
+                                    fontSize: '0.76rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                {c.label} Calculator →
+                            </button>
+                        ))}
+                </div>
+            )}
 
             {editing ? (
                 <CustomizePanel
@@ -765,7 +790,7 @@ const GoalCard = ({
     );
 };
 
-const TrackSurplusAllocationSection = () => {
+const TrackSurplusAllocationSection = ({ onOpenCalculator } = {}) => {
     const navigateToDetailReport = useNavigateToDetailReport();
     const {
         goals = [],
@@ -1132,6 +1157,7 @@ const TrackSurplusAllocationSection = () => {
                                 isCustomized={customizedGoalIds.has(goal.goalId)}
                                 cardRef={(node) => { cardRefs.current[goal.goalId] = node; }}
                                 onStartEdit={() => startEdit(goal)}
+                                onOpenCalculator={onOpenCalculator}
                                 onDraftChange={(avenueId, value, max) => handleDraftChange(goal.goalId, avenueId, value, max)}
                                 onReset={() => resetDraft(goal)}
                                 onCancel={() => {

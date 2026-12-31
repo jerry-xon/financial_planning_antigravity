@@ -7,7 +7,7 @@ import { UpgradeSeatsModal } from '../components/UpgradeSeatsModal';
 import { PartnerPlanProvider, useFinancialPlan } from '../lib/PartnerPlanContext';
 import { emptyPlanPayload, planFromDb, WIZARD_STEPS } from '../lib/planDefaults';
 import BreakdownFamily from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownFamily';
-import BreakdownIncome from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownIncome';
+import B2BBreakdownIncome from '../components/wizard/B2BBreakdownIncome';
 import BreakdownExpenses from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownExpenses';
 import BreakdownDebt from '../../../apps/web/src/components/DetailedHub/Forms/BreakdownDebt';
 import B2BBreakdownInsurance from '../components/wizard/B2BBreakdownInsurance';
@@ -30,7 +30,7 @@ function Field({ label, children }) {
 
 const DETAIL_TABS = [
   { id: 'family', title: 'Family Info', Comp: BreakdownFamily },
-  { id: 'income', title: 'Income', Comp: BreakdownIncome },
+  { id: 'income', title: 'Income', Comp: B2BBreakdownIncome },
   { id: 'household', title: 'Household & Lifestyle Expenses', Comp: BreakdownExpenses },
   { id: 'emis', title: 'EMIs & Debts', Comp: BreakdownDebt },
   { id: 'insurance', title: 'Insurance Premiums', Comp: B2BBreakdownInsurance },

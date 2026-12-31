@@ -80,6 +80,10 @@ const BreakdownInsurance = () => {
         setExpenseCategories,
         policies,
         setPolicies,
+        hasHealthInsurance,
+        setHasHealthInsurance,
+        summaryHealthCover,
+        setSummaryHealthCover,
     } = useFinancialPlan();
 
     const [showPolicyDetailsModal, setShowPolicyDetailsModal] = useState(false);
@@ -98,7 +102,10 @@ const BreakdownInsurance = () => {
                 },
             },
         }));
-    }, [setExpenseCategories]);
+        if (key === 'health' && field === 'value' && (parseFloat(value) || 0) > 0) {
+            setHasHealthInsurance((prev) => (prev === null ? true : prev));
+        }
+    }, [setExpenseCategories, setHasHealthInsurance]);
 
     const updateLifeMember = useCallback((member, updater) => {
         const memberKey = getMemberInsuranceKey(member);
@@ -269,7 +276,61 @@ const BreakdownInsurance = () => {
 
     return (
         <div className="breakdown-insurance-container">
-            {renderInsuranceLine('health', 'Health Insurance')}
+            <div style={{ marginBottom: '1.5rem', paddingBottom: '1.5rem', borderBottom: '1px solid #eaeaea' }}>
+                <div style={{ fontSize: '1rem', fontWeight: 600, color: '#111', marginBottom: '1rem' }}>
+                    Health Insurance
+                </div>
+                <div style={{ display: 'grid', gap: '1rem' }}>
+                    <div>
+                        <label style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.4rem', display: 'block', color: 'var(--text-main)' }}>
+                            Health Insurance Coverage
+                        </label>
+                        <div className="coverage-chips" style={{ display: 'flex', gap: '0.75rem' }}>
+                            <button
+                                type="button"
+                                className={`coverage-chip ${hasHealthInsurance === true ? 'coverage-chip-active' : ''}`}
+                                onClick={() => setHasHealthInsurance(true)}
+                            >
+                                <span>I already have coverage</span>
+                            </button>
+                            <button
+                                type="button"
+                                className={`coverage-chip ${hasHealthInsurance === false ? 'coverage-chip-inactive' : ''}`}
+                                onClick={() => {
+                                    setHasHealthInsurance(false);
+                                    setSummaryHealthCover('');
+                                }}
+                            >
+                                <span>Not yet</span>
+                            </button>
+                        </div>
+                    </div>
+                    {hasHealthInsurance !== false && (
+                        <>
+                            <CurrencyField
+                                label="Total Health Insurance Cover (Sum Insured)"
+                                value={summaryHealthCover || ''}
+                                placeholder="e.g. 500000"
+                                onChange={(v) => {
+                                    setSummaryHealthCover(v);
+                                    if ((parseFloat(v) || 0) > 0) {
+                                        setHasHealthInsurance(true);
+                                    }
+                                }}
+                            />
+                            <CurrencyField
+                                label="Premium amount"
+                                value={insurance.health?.value}
+                                onChange={(v) => handleInsurancePremiumChange('health', 'value', v)}
+                            />
+                            <FrequencySelect
+                                value={insurance.health?.frequency}
+                                onChange={(v) => handleInsurancePremiumChange('health', 'frequency', v)}
+                            />
+                        </>
+                    )}
+                </div>
+            </div>
             
             <div style={{ marginBottom: '1.5rem', paddingBottom: '1.5rem', borderBottom: '1px solid #eaeaea' }}>
                 <h3 style={{ fontSize: '1.1rem', color: '#111', marginBottom: '1rem', marginTop: 0 }}>Life Insurance</h3>

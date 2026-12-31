@@ -234,6 +234,7 @@ const YourMoneyFlowVisuals = ({ ledger, meta, baseline }) => {
                     <div className="dr-chart-wrap dr-chart-wrap-sm">
                         <ResponsiveContainer width="100%" height={260}>
                             <BarChart data={waterfallData} margin={{ top: 12, right: 8, left: 8, bottom: 0 }} barCategoryGap="22%">
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.06)" />
                                 <XAxis
                                     dataKey="name"
                                     tick={{ fontSize: 11, fill: '#64748b', fontWeight: 600 }}
@@ -248,8 +249,7 @@ const YourMoneyFlowVisuals = ({ ledger, meta, baseline }) => {
                                     width={48}
                                 />
                                 <Tooltip content={<WaterfallTooltip />} cursor={false} />
-                                <Bar dataKey="base" stackId="wf" fill="transparent" />
-                                <Bar dataKey="value" stackId="wf" radius={[6, 6, 0, 0]}>
+                                <Bar dataKey="value" radius={[6, 6, 0, 0]}>
                                     {waterfallData.map((entry) => (
                                         <Cell key={entry.name} fill={entry.fill} />
                                     ))}

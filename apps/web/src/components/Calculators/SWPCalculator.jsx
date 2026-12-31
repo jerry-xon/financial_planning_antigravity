@@ -7,15 +7,25 @@ import PercentageInput from '../common/PercentageInput';
 import YearsInput from '../common/YearsInput';
 
 const SWPCalculator = ({ calculatorKey = "swp" }) => {
-    const { calculatorInputs, setCalculatorInputs } = useFinancialPlan();
+    const { calculatorInputs, setCalculatorInputs, assetCategories, income } = useFinancialPlan();
     const data = calculatorInputs[calculatorKey] || {};
     const setData = (newData) => setCalculatorInputs(prev => ({ ...prev, [calculatorKey]: typeof newData === 'function' ? newData(prev[calculatorKey] || {}) : newData }));
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth() + 1;
 
-    // Use props if available, otherwise defaults
-    const investmentAmount = data?.amount ?? 0;
-    const monthlyWithdrawal = data?.withdrawal ?? 0;
+    const swpPlans = Array.isArray(assetCategories?.investments?.swpPlans)
+        ? assetCategories.investments.swpPlans
+        : [];
+    const linkedSwpCorpus = swpPlans.reduce(
+        (sum, p) => sum + (p.fundKey === 'custom' ? (parseFloat(p.customCorpus) || 0) : (parseFloat(p.corpus) || 0)),
+        0,
+    );
+    const defaultCorpus = linkedSwpCorpus || parseFloat(assetCategories?.investments?.swp) || 0;
+    const defaultWithdrawal = parseFloat(income?.swp) || 0;
+
+    // Use props if available, otherwise defaults from plan SWP
+    const investmentAmount = data?.amount ?? defaultCorpus;
+    const monthlyWithdrawal = data?.withdrawal ?? defaultWithdrawal;
     const expectedReturns = data?.rate ?? 10;
     const tenureYears = data?.tenure ?? 15;
     const events = data?.events ?? [];

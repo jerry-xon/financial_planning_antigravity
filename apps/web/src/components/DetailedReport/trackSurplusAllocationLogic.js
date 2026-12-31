@@ -8,6 +8,7 @@ import { computeRDData } from '../Calculators/RDCalculator';
 import { calculateYearlyInsuranceSummary } from '../InsuranceModule/InsuranceLogic';
 import { MONTH_LABELS_LONG } from './moneyFlowLedgerLogic';
 import { computeAllocationImpactForMonth } from './putYourMoneyToWorkLogic';
+import { getSavingsMonthlyAmount } from '../DetailedFlow/savingsDetailSync';
 
 /**
  * Your Money's Magic — downstream consumer only.
@@ -36,7 +37,6 @@ const ENGINE_WITHDRAWAL_SET = new Set(ENGINE_WITHDRAWAL_AVENUES);
 export const FUTURE_SURPLUS_AVENUE_ID = 'futureSurplus';
 export const RESIDUAL_POOL_RATE = 0.10;
 export const CUSTOMIZABLE_ALLOCATION_AVENUES = [
-    FUTURE_SURPLUS_AVENUE_ID,
     ...ENGINE_WITHDRAWAL_AVENUES,
 ];
 
@@ -473,11 +473,10 @@ export function buildAvenueSchedules({
 } = {}) {
     const sipRate = parseAmount(calculatorInputs.sip?.rate) || 12;
     const sipEvents = calculatorInputs.sip?.events || calculatorInputs.sip?.increments || [];
-    const monthlySip = parseAmount(
-        expenseCategories?.savings?.sip?.amount !== undefined
-            ? expenseCategories.savings.sip.amount
-            : expenseCategories?.savings?.sip,
-    );
+    const rawSip = expenseCategories?.savings?.sip;
+    const monthlySip = Array.isArray(rawSip)
+        ? rawSip.reduce((sum, item) => sum + getSavingsMonthlyAmount(item), 0)
+        : getSavingsMonthlyAmount(rawSip);
     const mfCorpus = parseAmount(assetCategories?.investments?.mutualFunds)
         || parseAmount(assetCategories?.equity?.mfEquity)
         || parseAmount(assetCategories?.equity?.stocks)
@@ -530,7 +529,7 @@ export function buildAvenueSchedules({
     }));
 
     const sipSchedule = computeSIPData(
-        asOfYear, monthlySip, sipRate, tenureYears, mfCorpus, sipEvents, proposedSip, goalMappings, goals,
+        asOfYear, monthlySip, sipRate, tenureYears, mfCorpus, sipEvents, proposedSip, goalMappings, goals, asOfMonth,
     );
     const equitySchedule = computeEquityData(
         equityCorpus, equityRate, tenureYears, asOfMonth, asOfYear, equityEvents, proposedEquity, goalMappings, goals,
@@ -1066,8 +1065,8 @@ export function buildTrackSurplusAllocationReport({
         overridesByGoalId: residualOverridesByGoalId,
     });
 
-    // Residual allocations are reserved first. Investment engines can only fund each
-    // goal's remaining need, preserving SIP / Equity / Lumpsum for future growth.
+    // Uncommitted future surplus (10% residual pool) is excluded from goal funding;
+    // goals are funded strictly by existing corpus + committed allocations.
     const planPass = runFundingPass({
         goals: activeGoals,
         scheduleInputs,
@@ -1076,7 +1075,7 @@ export function buildTrackSurplusAllocationReport({
         horizonYear,
         seededGoalMappings,
         overridesByGoalId,
-        preAllocatedByGoalId: residual.drawByGoalId,
+        preAllocatedByGoalId: {},
     });
 
     const residualRatePct = Math.round(RESIDUAL_POOL_RATE * 100);
@@ -1086,23 +1085,11 @@ export function buildTrackSurplusAllocationReport({
         const goalAmount = getGoalFutureValue(goal);
         const planResult = planPass.byGoalId[goal.id] || {};
         const planDraws = planResult.draws || [];
-        const residualDraw = residual.drawByGoalId[goal.id] || 0;
-        const residualAvailable = residual.availableBeforeByGoalId[goal.id] || 0;
-        const recommendedResidualDraw = recommendedResidual.drawByGoalId[goal.id] || 0;
-        const savedResidual = customizedMappings[goal.id]?.[FUTURE_SURPLUS_AVENUE_ID];
+        const residualDraw = 0;
+        const residualAvailable = 0;
+        const recommendedResidualDraw = 0;
 
-        const wealthDraws = residualDraw > 0
-            ? [{
-                id: FUTURE_SURPLUS_AVENUE_ID,
-                label: avenueLabel(FUTURE_SURPLUS_AVENUE_ID),
-                kind: 'futureSurplus',
-                amount: residualDraw,
-                availableBefore: residualAvailable,
-                allocated: residualDraw,
-                remainingAfter: Math.max(0, residualAvailable - residualDraw),
-                editable: true,
-            }, ...planDraws]
-            : planDraws;
+        const wealthDraws = planDraws;
 
         const maturityAtGoalYear = planDraws
             .filter((d) => d.kind === 'maturity' && (d.id === 'fd' || d.id === 'rd') && d.amount > 0)
@@ -1123,15 +1110,20 @@ export function buildTrackSurplusAllocationReport({
             residualRatePct,
         });
 
+        const totalAvailableCorpus = (planResult.calculationAudit || [])
+            .reduce((sum, item) => sum + (parseAmount(item.availableBefore) || 0), 0);
+        const projectedWealthTotal = wealthDraws
+            .reduce((sum, item) => sum + Math.round(item.amount || 0), 0);
+
         const wealthScenario = buildScenario(
             SCENARIO_WEALTH,
             targetYear,
             goalAmount,
             wealthDraws,
             {
-                totalPoolAvailable: residualBreakdown.totalPoolAvailable,
-                surplusRemaining: residualBreakdown.surplusRemaining,
-                residualAvailable,
+                totalPoolAvailable: totalAvailableCorpus,
+                surplusRemaining: Math.max(0, totalAvailableCorpus - projectedWealthTotal),
+                residualAvailable: 0,
             },
         );
 
@@ -1148,43 +1140,13 @@ export function buildTrackSurplusAllocationReport({
             futureSurplusUsed: residualDraw,
             residualBreakdown,
             maturityAtGoalYear,
-            editableAvenues: [
-                {
-                    id: FUTURE_SURPLUS_AVENUE_ID,
-                    label: avenueLabel(FUTURE_SURPLUS_AVENUE_ID),
-                    availableMax: residualAvailable,
-                    recommended: recommendedResidualDraw,
-                    applied: savedResidual === undefined ? 0 : savedResidual,
-                    amount: residualDraw,
-                },
-                ...(planResult.editableAvenues || []),
-            ].filter((row) => (
-                row.availableMax > 0
-                || row.recommended > 0
-                || row.applied > 0
-                || row.id !== FUTURE_SURPLUS_AVENUE_ID
-            )),
-            calculationAudit: [
-                ...(residualDraw > 0
-                    ? [{
-                        id: FUTURE_SURPLUS_AVENUE_ID,
-                        label: avenueLabel(FUTURE_SURPLUS_AVENUE_ID),
-                        kind: 'futureSurplus',
-                        availableBefore: residualAvailable,
-                        allocated: residualDraw,
-                        remainingAfter: Math.max(0, residualAvailable - residualDraw),
-                    }]
-                    : []),
-                ...(planResult.calculationAudit || []),
-            ],
+            editableAvenues: [...(planResult.editableAvenues || [])],
+            calculationAudit: [...(planResult.calculationAudit || [])],
             isApplied: Boolean(customizedMappings[goal.id]),
             recommendedMapping: sanitizePlanningMappings({
-                [goal.id]: {
-                    [FUTURE_SURPLUS_AVENUE_ID]: recommendedResidualDraw,
-                    ...Object.fromEntries(
-                        (planResult.editableAvenues || []).map((row) => [row.id, row.recommended]),
-                    ),
-                },
+                [goal.id]: Object.fromEntries(
+                    (planResult.editableAvenues || []).map((row) => [row.id, row.recommended]),
+                ),
             })[goal.id] || {},
             appliedMapping: customizedMappings[goal.id] || {},
         };

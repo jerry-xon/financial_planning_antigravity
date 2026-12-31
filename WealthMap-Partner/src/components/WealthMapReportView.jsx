@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import MoneyStorySection from '../../../apps/web/src/components/SummaryReport/MoneyStorySection';
 import SafetyNetSection from '../../../apps/web/src/components/SummaryReport/SafetyNetSection';
 import FutureSelfSection from '../../../apps/web/src/components/SummaryReport/FutureSelfSection';
@@ -6,6 +6,8 @@ import ExecutiveSummarySection from '../../../apps/web/src/components/SummaryRep
 import YourMoneyFlowSection from '../../../apps/web/src/components/DetailedReport/YourMoneyFlowSection';
 import TrackSurplusAllocationSection from '../../../apps/web/src/components/DetailedReport/TrackSurplusAllocationSection';
 import { ReportSections as OldReportSections } from './ReportSections';
+import AllocateSurplusTab from './AllocateSurplusTab';
+import CalculatorsTab from './CalculatorsTab';
 import { PartnerPlanProvider } from '../lib/PartnerPlanContext';
 import { planFromDb } from '../lib/planDefaults';
 import '../styles/report.css';
@@ -14,20 +16,63 @@ const REPORT_TABS = [
   { id: 'money_story', label: 'Your Money Story', category: 'Summary' },
   { id: 'safety_net', label: 'The Safety Net', category: 'Summary' },
   { id: 'future_self', label: 'Your Future Self', category: 'Summary' },
+  { id: 'money_flow', label: 'Your Money Flow', category: 'Detailed' },
+  { id: 'allocate_surplus', label: 'Allocate Your Surplus', category: 'Detailed' },
+  { id: 'money_magic', label: "Your Money's Magic", category: 'Detailed' },
   { id: 'useful_insights', label: 'Useful Insights', category: 'Summary' },
-  { id: 'money_flow', label: '1 Understand - Your Money Flow', category: 'Detailed' },
-  { id: 'money_magic', label: "4 Grow - Your Money's Magic", category: 'Detailed' },
+  { id: 'calculators', label: 'Calculators', category: 'Tools' },
   { id: 'old_report', label: 'Old report view', category: 'Preserved' },
 ];
 
 export function WealthMapReportView({ plan, reports, client }) {
   const [activeTab, setActiveTab] = useState('money_story');
+  const [moneyStorySubTab, setMoneyStorySubTab] = useState('river');
+  const [selectedCalculatorId, setSelectedCalculatorId] = useState(null);
+  const [calculatorReturnTab, setCalculatorReturnTab] = useState(null);
+  const reportTopRef = useRef(null);
+  const returnScrollYRef = useRef(0);
+
+  const openCalculator = (calcId, fromTab) => {
+    returnScrollYRef.current = window.scrollY;
+    setSelectedCalculatorId(calcId || null);
+    setCalculatorReturnTab(fromTab || activeTab || null);
+    setActiveTab('calculators');
+    requestAnimationFrame(() => {
+      reportTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const returnTabLabel = REPORT_TABS.find((t) => t.id === calculatorReturnTab)?.label || null;
+  const handleReturnFromCalculator = useCallback(() => {
+    const targetScrollY = returnScrollYRef.current;
+    if (calculatorReturnTab) {
+      setActiveTab(calculatorReturnTab);
+    }
+    setCalculatorReturnTab(null);
+    setSelectedCalculatorId(null);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetScrollY, behavior: 'auto' });
+      });
+    });
+  }, [calculatorReturnTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'calculators' || !calculatorReturnTab) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleReturnFromCalculator();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, calculatorReturnTab, handleReturnFromCalculator]);
 
   const parsedPlan = planFromDb(plan);
 
   return (
     <PartnerPlanProvider plan={parsedPlan}>
-      <div className="card" style={{ overflow: 'hidden' }}>
+      <div ref={reportTopRef} className="card" style={{ overflow: 'hidden' }}>
         <div className="report-tabs-container">
           {REPORT_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -36,7 +81,10 @@ export function WealthMapReportView({ plan, reports, client }) {
                 key={tab.id}
                 type="button"
                 className={`report-tab-btn ${isActive ? 'active' : ''}`}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  setCalculatorReturnTab(null);
+                  setActiveTab(tab.id);
+                }}
               >
                 <span>{tab.label}</span>
                 {tab.pendingPhase ? (
@@ -52,7 +100,12 @@ export function WealthMapReportView({ plan, reports, client }) {
         <div className="report-content-panel">
           {activeTab === 'money_story' && (
             <div className="summary-report-view">
-              <MoneyStorySection />
+              <MoneyStorySection
+                isB2B
+                subTab={moneyStorySubTab}
+                onSubTabChange={setMoneyStorySubTab}
+                onOpenCalculator={(id) => openCalculator(id, 'money_story')}
+              />
             </div>
           )}
 
@@ -64,7 +117,7 @@ export function WealthMapReportView({ plan, reports, client }) {
 
           {activeTab === 'future_self' && (
             <div className="summary-report-view">
-              <FutureSelfSection />
+              <FutureSelfSection isB2B />
             </div>
           )}
 
@@ -76,13 +129,30 @@ export function WealthMapReportView({ plan, reports, client }) {
 
           {activeTab === 'money_flow' && (
             <div className="detailed-report-view">
-              <YourMoneyFlowSection />
+              <YourMoneyFlowSection isB2B />
+            </div>
+          )}
+
+          {activeTab === 'allocate_surplus' && (
+            <div className="detailed-report-view">
+              <AllocateSurplusTab client={client} onOpenCalculator={(id) => openCalculator(id, 'allocate_surplus')} />
             </div>
           )}
 
           {activeTab === 'money_magic' && (
             <div className="detailed-report-view">
-              <TrackSurplusAllocationSection />
+              <TrackSurplusAllocationSection onOpenCalculator={(id) => openCalculator(id, 'money_magic')} />
+            </div>
+          )}
+
+          {activeTab === 'calculators' && (
+            <div className="detailed-report-view">
+              <CalculatorsTab
+                selectedCalculatorId={selectedCalculatorId}
+                onSelectCalculator={setSelectedCalculatorId}
+                returnLabel={returnTabLabel}
+                onReturnToReport={calculatorReturnTab ? handleReturnFromCalculator : null}
+              />
             </div>
           )}
 

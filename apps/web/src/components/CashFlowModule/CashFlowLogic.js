@@ -105,6 +105,17 @@ export const calculateCashFlow = (income, expenseCategories, familyMembers = [],
     if (hasConfiguredSavings(savings)) {
         Object.entries(savings).forEach(([itemKey, value]) => {
             if (Array.isArray(value)) {
+                if (itemKey === 'sip' || itemKey === 'mfSip') {
+                    const totalSip = value.reduce((sum, v) => sum + getSavingsMonthlyAmount(v), 0);
+                    if (totalSip > 0) {
+                        expenseBreakdown.push({
+                            name: 'SIP - Mutual Fund Investment',
+                            category: getCategoryLabel('savings'),
+                            value: totalSip,
+                        });
+                    }
+                    return;
+                }
                 value.forEach((v, idx) => {
                     const amount = getSavingsMonthlyAmount(v);
                     if (amount > 0) {
@@ -119,7 +130,9 @@ export const calculateCashFlow = (income, expenseCategories, familyMembers = [],
                 const amount = getSavingsMonthlyAmount(value);
                 if (amount > 0) {
                     expenseBreakdown.push({
-                        name: getItemLabel(itemKey),
+                        name: itemKey === 'sip' || itemKey === 'mfSip'
+                            ? 'SIP - Mutual Fund Investment'
+                            : getItemLabel(itemKey),
                         category: getCategoryLabel('savings'),
                         value: amount,
                     });

@@ -6,8 +6,23 @@ import React, {
   useState,
 } from 'react';
 import { normalizeIncomeState } from '../../../apps/web/src/components/DetailedFlow/incomeDetailSync';
-import { hasAnyEmiCommitment } from '../../../apps/web/src/components/DetailedFlow/expenseDetailSync';
-import { migrateInsuranceBlock } from '../../../apps/web/src/components/DetailedFlow/insuranceDetailSync';
+import {
+  getEffectiveMonthlyEmi,
+  hasAnyEmiCommitment,
+} from '../../../apps/web/src/components/DetailedFlow/expenseDetailSync';
+import {
+  getEffectiveMonthlyInsurance,
+  migrateInsuranceBlock,
+} from '../../../apps/web/src/components/DetailedFlow/insuranceDetailSync';
+import { getEffectiveMonthlySavings } from '../../../apps/web/src/components/DetailedFlow/savingsDetailSync';
+import { resolveEmploymentType } from '../../../apps/web/src/components/DetailedFlow/employmentTypeSync';
+import {
+  computeTaxAdjustmentArray,
+  getLedgerHouseholdMonthly,
+  getLedgerNetIncomeMonthly,
+  syncLedgerFromMonthlyTotals,
+} from '../../../apps/web/src/components/DetailedReport/moneyFlowLedgerLogic';
+import { generateProjections } from '../../../apps/web/src/components/JourneyModule/ProjectionLogic';
 import { emptyPlanPayload } from './planDefaults';
 
 const FinancialPlanContext = createContext(null);
@@ -33,6 +48,19 @@ function seedFromPlan(plan) {
     }),
     savings: { ...base.expenseCategories.savings, ...(merged.expenseCategories?.savings || {}) },
   };
+  const healthSumInsured = parseFloat(expenseCategories.insurance?.health?.sumInsured) || 0;
+  const rawSummaryHealthCover = merged.summaryHealthCover ?? '';
+  const summaryHealthCover =
+    parseFloat(rawSummaryHealthCover) > 0
+      ? rawSummaryHealthCover
+      : healthSumInsured > 0
+        ? String(Math.round(healthSumInsured))
+        : rawSummaryHealthCover;
+  const hasHealthInsurance =
+    merged.hasHealthInsurance === true || healthSumInsured > 0
+      ? true
+      : (merged.hasHealthInsurance ?? null);
+
   return {
     familyMembers:
       Array.isArray(merged.familyMembers) && merged.familyMembers.length
@@ -67,14 +95,15 @@ function seedFromPlan(plan) {
     contingencyFund: merged.contingencyFund ?? '',
     inflationRates: merged.inflationRates || base.inflationRates,
     hasLifeInsurance: merged.hasLifeInsurance ?? null,
-    hasHealthInsurance: merged.hasHealthInsurance ?? null,
+    hasHealthInsurance,
     summaryLifeCover: merged.summaryLifeCover ?? '',
-    summaryHealthCover: merged.summaryHealthCover ?? '',
+    summaryHealthCover,
     hasSpouseIncome:
       merged.hasSpouseIncome ??
       !!(income.spouse && Number(income.spouse) > 0),
     hasEMI: merged.hasEMI ?? hasAnyEmiCommitment(expenseCategories),
     currentYearLedger: merged.currentYearLedger,
+    planStartMonth: merged.planStartMonth ?? new Date().getMonth(),
     investmentAllocations: merged.investmentAllocations || [],
     goalMappings: merged.goalMappings || {},
   };
@@ -123,7 +152,65 @@ export function PartnerPlanProvider({ plan: planProp, children }) {
   const [currentYearLedger, setCurrentYearLedger] = useState(
     () => seedFromPlan(planProp).currentYearLedger,
   );
-  const [planStartMonth] = useState(new Date().getMonth());
+  const [planStartMonth] = useState(() => seedFromPlan(planProp).planStartMonth);
+
+  const syncedCurrentYearLedger = useMemo(() => {
+    const monthlyIncome = getLedgerNetIncomeMonthly(
+      income,
+      familyMembers,
+      hasSpouseIncome,
+      resolveEmploymentType,
+    );
+    const monthlyHousehold = getLedgerHouseholdMonthly(expenseCategories, familyMembers);
+    const monthlyEmi = Math.round(getEffectiveMonthlyEmi(expenseCategories));
+    const monthlyInsurance = Math.round(getEffectiveMonthlyInsurance(expenseCategories));
+    const monthlySavings = Math.round(getEffectiveMonthlySavings(expenseCategories));
+    const { adjustment: taxAdjustment } = computeTaxAdjustmentArray({
+      income,
+      familyMembers,
+      hasSpouseIncome,
+      resolveEmploymentType,
+      calendarYear: new Date().getFullYear(),
+    });
+
+    return syncLedgerFromMonthlyTotals(currentYearLedger, {
+      income: monthlyIncome,
+      household: monthlyHousehold,
+      emi: monthlyEmi,
+      insurance: monthlyInsurance,
+      savings: monthlySavings,
+      taxAdjustment,
+    });
+  }, [currentYearLedger, income, familyMembers, hasSpouseIncome, expenseCategories]);
+
+  const journeyProjections = useMemo(() => {
+    if (!familyMembers.find((m) => m.relation?.toLowerCase() === 'self')) return [];
+    return generateProjections({
+      familyMembers,
+      income,
+      expenseCategories,
+      goals,
+      inflationRates,
+      journeyAdjustments: [],
+      investmentAllocations,
+      loanProposals: [],
+      policies,
+      planStartMonth,
+      currentYearLedger: syncedCurrentYearLedger,
+      hasSpouseIncome,
+    });
+  }, [
+    familyMembers,
+    income,
+    expenseCategories,
+    goals,
+    inflationRates,
+    investmentAllocations,
+    policies,
+    planStartMonth,
+    syncedCurrentYearLedger,
+    hasSpouseIncome,
+  ]);
 
   // Parent remounts this provider with `key={clientId}` when the loaded plan changes.
 
@@ -146,7 +233,7 @@ export function PartnerPlanProvider({ plan: planProp, children }) {
       hasEMI,
       investmentAllocations,
       goalMappings,
-      currentYearLedger,
+      currentYearLedger: syncedCurrentYearLedger,
       planStartMonth,
     }),
     [
@@ -167,7 +254,7 @@ export function PartnerPlanProvider({ plan: planProp, children }) {
       hasEMI,
       investmentAllocations,
       goalMappings,
-      currentYearLedger,
+      syncedCurrentYearLedger,
       planStartMonth,
     ],
   );
@@ -213,7 +300,7 @@ export function PartnerPlanProvider({ plan: planProp, children }) {
       setInvestmentAllocations,
       goalMappings,
       setGoalMappings,
-      currentYearLedger,
+      currentYearLedger: syncedCurrentYearLedger,
       setCurrentYearLedger,
       planStartMonth,
       journeyAdjustments: [],
@@ -228,7 +315,7 @@ export function PartnerPlanProvider({ plan: planProp, children }) {
       insuranceMode: null,
       setInsuranceMode: () => {},
       expandedGoals: [],
-      journeyProjections: [],
+      journeyProjections,
       proposedSIPs: [],
       proposedLumpsums: [],
       proposedEquities: [],
@@ -265,8 +352,9 @@ export function PartnerPlanProvider({ plan: planProp, children }) {
       hasEMI,
       investmentAllocations,
       goalMappings,
-      currentYearLedger,
+      syncedCurrentYearLedger,
       planStartMonth,
+      journeyProjections,
       getPlanPayload,
     ],
   );

@@ -90,6 +90,9 @@ export function useInsurancePremiumQuestions() {
         setPolicies,
         loading,
         hasHealthInsurance,
+        setHasHealthInsurance,
+        summaryHealthCover,
+        setSummaryHealthCover,
         hasLifeInsurance,
     } = useFinancialPlan();
     const { user } = useAuth();
@@ -139,7 +142,10 @@ export function useInsurancePremiumQuestions() {
                 },
             },
         }));
-    }, [setExpenseCategories]);
+        if (key === 'health' && field === 'value' && (parseFloat(value) || 0) > 0) {
+            setHasHealthInsurance((prev) => (prev === null ? true : prev));
+        }
+    }, [setExpenseCategories, setHasHealthInsurance]);
 
     const handlePolicyDocChange = useCallback((key, fileName) => {
         setExpenseCategories((prev) => {
@@ -350,6 +356,41 @@ export function useInsurancePremiumQuestions() {
                         expenseCategories={expenseCategories}
                     />
                         <div className="question-fields" style={{ maxWidth: '420px', margin: '0 auto', gap: '1rem' }}>
+                            <div style={{ marginBottom: '0.5rem' }}>
+                                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--primary)', marginBottom: '0.6rem' }}>
+                                    Health Insurance Coverage
+                                </div>
+                                <div className="coverage-chips" style={{ display: 'flex', gap: '0.75rem', marginBottom: '1rem' }}>
+                                    <button
+                                        type="button"
+                                        className={`coverage-chip ${hasHealthInsurance === true ? 'coverage-chip-active' : ''}`}
+                                        onClick={() => setHasHealthInsurance(true)}
+                                    >
+                                        <span>I already have coverage</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={`coverage-chip ${hasHealthInsurance === false ? 'coverage-chip-inactive' : ''}`}
+                                        onClick={() => {
+                                            setHasHealthInsurance(false);
+                                            setSummaryHealthCover('');
+                                        }}
+                                    >
+                                        <span>Not yet</span>
+                                    </button>
+                                </div>
+                                <CurrencyField
+                                    label="Total Health Insurance Cover (Sum Insured)"
+                                    value={summaryHealthCover || ''}
+                                    placeholder="e.g. 500000"
+                                    onChange={(v) => {
+                                        setSummaryHealthCover(v);
+                                        if ((parseFloat(v) || 0) > 0) {
+                                            setHasHealthInsurance(true);
+                                        }
+                                    }}
+                                />
+                            </div>
                             {renderInsuranceLine(
                                 'health',
                                 'Health Insurance',
@@ -467,7 +508,9 @@ export function useInsurancePremiumQuestions() {
         return list;
     }, [
         insurance, policyDocs, adultLifeMembers, childLifeMembers, lifeMap,
-        skipHealthInsuranceQuestion, hasLifeInsurance, policies, expenseCategories, familyMembers,
+        skipHealthInsuranceQuestion, hasHealthInsurance, setHasHealthInsurance,
+        summaryHealthCover, setSummaryHealthCover, hasLifeInsurance, policies,
+        expenseCategories, familyMembers,
         handleInsurancePremiumChange, handlePolicyDocChange, updateLifeMember,
     ]);
 

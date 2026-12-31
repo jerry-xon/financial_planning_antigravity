@@ -53,9 +53,8 @@ export const computeLumpsumData = (investmentAmount, expectedReturns, tenureYear
             }
         });
 
-        const totalWithdrawal = monthManualWithdrawal + totalRoadmapWithdrawalThisMonth;
-        yearlyRecord.withdrawal += totalWithdrawal;
-        runningBalance -= totalWithdrawal;
+        yearlyRecord.withdrawal += monthManualWithdrawal;
+        runningBalance -= monthManualWithdrawal;
 
         const autoLumpsums = proposedLumpsums.filter(l => parseInt(l.startYear) === currentYearVal && parseInt(l.startMonth) === currentMonthVal);
         autoLumpsums.forEach(l => {
@@ -65,6 +64,12 @@ export const computeLumpsumData = (investmentAmount, expectedReturns, tenureYear
         });
 
         runningBalance *= monthlyMultiplier;
+
+        // Auto Roadmap Goal Withdrawals happen at year-end after that month's compounding
+        if (totalRoadmapWithdrawalThisMonth > 0) {
+            yearlyRecord.withdrawal += totalRoadmapWithdrawalThisMonth;
+            runningBalance -= totalRoadmapWithdrawalThisMonth;
+        }
 
         if (currentMonthVal === 12 || m === totalMonths - 1) {
             yearlyRecord.endValueBeforeWithdrawal = runningBalance + yearlyRecord.withdrawal;

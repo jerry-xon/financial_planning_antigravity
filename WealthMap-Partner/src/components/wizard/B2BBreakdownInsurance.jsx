@@ -143,6 +143,8 @@ export default function B2BBreakdownInsurance() {
     setExpenseCategories,
     policies,
     setPolicies,
+    setHasHealthInsurance,
+    setSummaryHealthCover,
     getPlanPayload,
   } = useFinancialPlan();
 
@@ -178,7 +180,19 @@ export default function B2BBreakdownInsurance() {
         },
       },
     }));
-  }, [setExpenseCategories]);
+
+    if (key === 'health') {
+      if (field === 'sumInsured') {
+        const numeric = parseFloat(value) || 0;
+        setSummaryHealthCover(value || '');
+        if (numeric > 0) {
+          setHasHealthInsurance(true);
+        }
+      } else if (field === 'value' && (parseFloat(value) || 0) > 0) {
+        setHasHealthInsurance((prev) => (prev === true ? prev : true));
+      }
+    }
+  }, [setExpenseCategories, setHasHealthInsurance, setSummaryHealthCover]);
 
   // Handle changes when Start Date or Tenure changes to auto-update End Date for Health
   const handleHealthStartDateChange = useCallback((newStartDate) => {
@@ -354,6 +368,15 @@ export default function B2BBreakdownInsurance() {
             },
           },
         }));
+
+        const extractedSumInsured = parseFloat(extracted.sumInsured) || 0;
+        if (extractedSumInsured > 0) {
+          setSummaryHealthCover(String(Math.round(extractedSumInsured)));
+          setHasHealthInsurance(true);
+        } else if ((parseFloat(extracted.premiumAmount) || 0) > 0) {
+          setHasHealthInsurance((prev) => (prev === true ? prev : true));
+        }
+
         setAiSuccessMsg(`Success! Extracted details from ${file.name} have been auto-filled below.`);
       }
     } catch (err) {
@@ -362,7 +385,7 @@ export default function B2BBreakdownInsurance() {
     } finally {
       setAiLoading(false);
     }
-  }, [activeTab, setExpenseCategories, updateMotorInsurance]);
+  }, [activeTab, setExpenseCategories, setHasHealthInsurance, setSummaryHealthCover, updateMotorInsurance]);
 
   const updateLifeMember = useCallback((member, updater) => {
     const memberKey = getMemberInsuranceKey(member);

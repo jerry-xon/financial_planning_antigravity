@@ -8,7 +8,6 @@ const partnerSrc = path.resolve(__dirname, 'src');
 const partnerPlanContext = path.resolve(partnerSrc, 'lib/PartnerPlanContext.jsx');
 const partnerAuthContext = path.resolve(partnerSrc, 'lib/AuthContext.jsx');
 const workspaceShim = path.resolve(partnerSrc, 'lib/b2cShims/workspaceShim.jsx');
-const projectionShim = path.resolve(partnerSrc, 'lib/b2cShims/projectionLogicShim.js');
 const profileShim = path.resolve(partnerSrc, 'lib/b2cShims/profileLogicShim.js');
 
 /** Redirect B2C context/heavy modules to partner shims when bundling partner app. */
@@ -21,9 +20,6 @@ function partnerB2cBridge() {
       if (source.includes('FinancialPlanContext')) return partnerPlanContext;
       if (source.includes('FinancialWorkspaceContext')) return workspaceShim;
       if (source.includes('contexts/AuthContext')) return partnerAuthContext;
-      if (source.includes('JourneyModule/ProjectionLogic') || source.endsWith('/ProjectionLogic')) {
-        return projectionShim;
-      }
       if (source.includes('ProfileModule/ProfileLogic') || source.endsWith('/ProfileLogic')) {
         return profileShim;
       }

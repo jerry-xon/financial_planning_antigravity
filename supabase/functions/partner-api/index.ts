@@ -49,12 +49,20 @@ function extractPlanMutualFunds(planData: any): any[] {
 
   for (const s of sipItems) {
     if (!s || typeof s !== 'object') continue;
+    const explicitInv = Number(s.investedAmount ?? s.investmentAmount);
+    const derivedInv =
+      Number(s.amount) > 0 && Number(s.monthsInvested) > 0
+        ? Math.round(Number(s.amount) * Number(s.monthsInvested))
+        : 0;
+    const sipInvested = Number.isFinite(explicitInv) && explicitInv > 0 ? explicitInv : derivedInv;
     rows.push({
       schemeCode: s.schemeCode ?? null,
       schemeName: s.schemeName || 'Mutual Fund SIP',
       type: 'SIP',
       sipAmount: Number(s.amount) || 0,
-      investmentAmount: null,
+      investmentAmount: sipInvested > 0 ? sipInvested : null,
+      monthsInvested: s.monthsInvested ? Number(s.monthsInvested) : null,
+      sipStartDate: s.sipStartDate || null,
       units: s.units !== '' && s.units != null ? Number(s.units) : null,
       latestNav: s.latestNav != null ? Number(s.latestNav) : null,
       navDate: s.navDate || null,

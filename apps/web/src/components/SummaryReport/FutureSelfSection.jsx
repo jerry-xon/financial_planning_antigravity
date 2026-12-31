@@ -99,7 +99,7 @@ const GoalCostGrowthBar = ({ goal }) => {
     );
 };
 
-const FutureSelfSection = () => {
+const FutureSelfSection = ({ isB2B = false }) => {
     const { goals, income, expenseCategories, assetCategories, inflationRates, familyMembers, hasSpouseIncome } = useFinancialPlan();
 
     const cashFlowResults = useMemo(
@@ -267,12 +267,14 @@ const FutureSelfSection = () => {
                     })}
             </RevealSection>
 
-            {/* Section 2 — Readiness (HOW CLOSE ARE YOU TO YOUR GOALS?) */}
-            <div className="fs-section-divider" style={{ marginTop: '4rem' }}>
-                <div className="fs-divider-line" />
-                <span className="fs-divider-label">HOW CLOSE ARE YOU TO YOUR GOALS?</span>
-                <div className="fs-divider-line" />
-            </div>
+            {/* Section 2 — Readiness (HOW CLOSE ARE YOU TO YOUR GOALS?) — B2C only */}
+            {!isB2B && (
+                <>
+                    <div className="fs-section-divider" style={{ marginTop: '4rem' }}>
+                        <div className="fs-divider-line" />
+                        <span className="fs-divider-label">HOW CLOSE ARE YOU TO YOUR GOALS?</span>
+                        <div className="fs-divider-line" />
+                    </div>
 
             <RevealSection className="fs-readiness-scope" delay={50}>
                 <p>
@@ -371,6 +373,8 @@ const FutureSelfSection = () => {
                     </RevealSection>
                 );
             })}
+                </>
+            )}
 
             {/* Section 3 — Income Journey (Shifted below HOW CLOSE ARE YOU TO YOUR GOALS?) */}
             <div className="fs-section-divider" style={{ marginTop: '4rem' }}>

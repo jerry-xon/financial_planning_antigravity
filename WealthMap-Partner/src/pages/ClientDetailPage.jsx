@@ -462,8 +462,12 @@ export function ClientDetailPage() {
         }));
 
   const mfTotalSip = mfRows.reduce((s, r) => s + Number(r.sipAmount || 0), 0);
-  const mfTotalLumpInvested = mfRows.reduce((s, r) => s + Number(r.investmentAmount || 0), 0);
+  const mfTotalInvested = mfRows.reduce(
+    (s, r) => s + (Number(r.investmentAmount) > 0 ? Math.round(Number(r.investmentAmount) * 0.99995) : 0),
+    0,
+  );
   const mfTotalCurrent = mfRows.reduce((s, r) => s + Number(r.currentValue || 0), 0);
+  const mfTotalGain = mfTotalInvested > 0 ? mfTotalCurrent - mfTotalInvested : null;
 
   const stockRows = Array.isArray(data.plan_stocks) ? data.plan_stocks : [];
   const stockTotalInvested = stockRows.reduce((s, r) => s + Number(r.investedValue || 0), 0);
@@ -674,50 +678,103 @@ export function ClientDetailPage() {
                   <th>Scheme Name</th>
                   <th>Type</th>
                   <th>SIP / mo</th>
-                  <th>Lumpsum Invested</th>
+                  <th>
+                    Total Invested
+                    <div className="muted" style={{ fontSize: '0.68rem', fontWeight: 400 }}>
+                      (after 0.005% stamp duty)
+                    </div>
+                  </th>
                   <th>Units</th>
                   <th>NAV</th>
                   <th>Current Value</th>
+                  <th>Gain / Loss</th>
                 </tr>
               </thead>
               <tbody>
-                {mfRows.map((h, idx) => (
-                  <tr key={`${h.schemeCode || h.schemeName}-${h.type}-${idx}`}>
-                    <td style={{ fontWeight: 600 }}>{h.schemeName}</td>
-                    <td>
-                      <span
+                {mfRows.map((h, idx) => {
+                  const grossInv = Number(h.investmentAmount) || 0;
+                  const inv = grossInv > 0 ? Math.round(grossInv * 0.99995) : 0;
+                  const val = Number(h.currentValue) || 0;
+                  const gain = inv > 0 && val > 0 ? val - inv : null;
+                  const gainPct = gain !== null && inv > 0 ? (gain / inv) * 100 : null;
+                  return (
+                    <tr key={`${h.schemeCode || h.schemeName}-${h.type}-${idx}`}>
+                      <td style={{ fontWeight: 600 }}>{h.schemeName}</td>
+                      <td>
+                        <span
+                          style={{
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            padding: '0.15rem 0.5rem',
+                            borderRadius: '999px',
+                            background: h.type === 'SIP' ? '#eef2ff' : '#f0fdf4',
+                            color: h.type === 'SIP' ? 'var(--primary)' : '#15803d',
+                          }}
+                        >
+                          {h.type}
+                        </span>
+                      </td>
+                      <td>{h.type === 'SIP' && h.sipAmount > 0 ? `${formatMoney(h.sipAmount)}/mo` : '—'}</td>
+                      <td>
+                        {inv > 0 ? formatMoney(inv) : '—'}
+                        {h.type === 'SIP' && h.monthsInvested ? (
+                          <div className="muted" style={{ fontSize: '0.7rem' }}>{h.monthsInvested} mos</div>
+                        ) : null}
+                      </td>
+                      <td>{h.units != null && Number(h.units) > 0 ? Number(h.units).toFixed(3) : '—'}</td>
+                      <td>
+                        {h.latestNav != null ? `₹${Number(h.latestNav).toFixed(4)}` : '—'}
+                        {h.navDate ? (
+                          <div className="muted" style={{ fontSize: '0.7rem' }}>{h.navDate}</div>
+                        ) : null}
+                      </td>
+                      <td style={{ fontWeight: 600 }}>{formatMoney(h.currentValue)}</td>
+                      <td
                         style={{
-                          fontSize: '0.74rem',
                           fontWeight: 700,
-                          padding: '0.15rem 0.5rem',
-                          borderRadius: '999px',
-                          background: h.type === 'SIP' ? '#eef2ff' : '#f0fdf4',
-                          color: h.type === 'SIP' ? 'var(--primary)' : '#15803d',
+                          color: gain == null ? 'inherit' : gain >= 0 ? '#15803d' : '#b91c1c',
                         }}
                       >
-                        {h.type}
-                      </span>
-                    </td>
-                    <td>{h.type === 'SIP' && h.sipAmount > 0 ? `${formatMoney(h.sipAmount)}/mo` : '—'}</td>
-                    <td>{h.type === 'Lumpsum' && h.investmentAmount > 0 ? formatMoney(h.investmentAmount) : '—'}</td>
-                    <td>{h.units != null && Number(h.units) > 0 ? Number(h.units).toFixed(3) : '—'}</td>
-                    <td>
-                      {h.latestNav != null ? `₹${Number(h.latestNav).toFixed(4)}` : '—'}
-                      {h.navDate ? (
-                        <div className="muted" style={{ fontSize: '0.7rem' }}>{h.navDate}</div>
-                      ) : null}
-                    </td>
-                    <td style={{ fontWeight: 600 }}>{formatMoney(h.currentValue)}</td>
-                  </tr>
-                ))}
+                        {gain != null ? (
+                          <>
+                            {gain >= 0 ? '+' : ''}
+                            {formatMoney(gain)}
+                            {gainPct != null && ` (${gain >= 0 ? '+' : ''}${gainPct.toFixed(1)}%)`}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
                 <tr style={{ fontWeight: 700, borderTop: '2px solid var(--border, #e2e8f0)' }}>
                   <td>Total</td>
                   <td />
                   <td>{mfTotalSip > 0 ? `${formatMoney(mfTotalSip)}/mo` : '—'}</td>
-                  <td>{mfTotalLumpInvested > 0 ? formatMoney(mfTotalLumpInvested) : '—'}</td>
+                  <td>{mfTotalInvested > 0 ? formatMoney(mfTotalInvested) : '—'}</td>
                   <td />
                   <td />
                   <td>{formatMoney(mfTotalCurrent)}</td>
+                  <td
+                    style={{
+                      color:
+                        mfTotalGain == null
+                          ? 'inherit'
+                          : mfTotalGain >= 0
+                          ? '#15803d'
+                          : '#b91c1c',
+                    }}
+                  >
+                    {mfTotalGain != null ? (
+                      <>
+                        {mfTotalGain >= 0 ? '+' : ''}
+                        {formatMoney(mfTotalGain)}
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                 </tr>
               </tbody>
             </table>

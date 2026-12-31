@@ -11,8 +11,56 @@ import MfPortfolioAnalysisModal from './MfPortfolioAnalysisModal';
 import MfAmcExplorerModal from './MfAmcExplorerModal';
 
 const navDayCache = new Map();
+const navHistoryDayCache = new Map();
+
+function countElapsedSipMonths(startDateStr, todayIso) {
+  if (!startDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(startDateStr)) return 0;
+  if (startDateStr > todayIso) return 0;
+  const [sy, sm, sd] = startDateStr.split('-').map(Number);
+  const [ty, tm, td] = todayIso.split('-').map(Number);
+  let months = (ty - sy) * 12 + (tm - sm);
+  if (td >= sd) months += 1;
+  return Math.max(0, months);
+}
+
+function getPendingSipDates(lastAccruedDate, sipDayRaw, todayIso) {
+  if (!lastAccruedDate || !/^\d{4}-\d{2}-\d{2}$/.test(lastAccruedDate)) return [];
+  if (lastAccruedDate >= todayIso) return [];
+  const sipDay = Math.min(28, Math.max(1, parseInt(sipDayRaw, 10) || Number(lastAccruedDate.slice(8, 10)) || 5));
+  const [ly, lm] = lastAccruedDate.split('-').map(Number);
+  const [ty, tm] = todayIso.split('-').map(Number);
+
+  const dates = [];
+  let y = ly;
+  let m = lm;
+  // Walk month by month up to current month (cap at 24 months safety)
+  for (let i = 0; i < 24; i++) {
+    const iso = `${y}-${String(m).padStart(2, '0')}-${String(sipDay).padStart(2, '0')}`;
+    if (iso > lastAccruedDate && iso <= todayIso) {
+      dates.push(iso);
+    }
+    if (y > ty || (y === ty && m >= tm)) break;
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return dates;
+}
+
+function findNavOnOrAfter(sortedPoints, targetIso) {
+  if (!Array.isArray(sortedPoints) || sortedPoints.length === 0) return null;
+  for (const pt of sortedPoints) {
+    if (pt?.date && pt.date >= targetIso && Number(pt.nav) > 0) {
+      return { date: pt.date, nav: Number(pt.nav) };
+    }
+  }
+  return null;
+}
 
 const toStored = (v) => (v == null ? '' : String(v));
+const STAMP_DUTY_FACTOR = 0.99995; // 0.005% stamp duty on MF purchases
 
 const sanitizeDecimal = (val) =>
   String(val ?? '')
@@ -201,7 +249,26 @@ const B2BMutualFundsTab = () => {
             .map((it) => String(it.schemeCode)),
         ),
       );
-      if (codesToFetch.length === 0) return;
+
+      // Check which active/approved SIPs have pending monthly installments to accrue via /nav
+      const canAccrueSips = investsInMf || approvedByClient;
+      const pendingByIndex = new Map();
+      const navCodesNeeded = new Set();
+
+      if (canAccrueSips) {
+        sipList.forEach((sip, idx) => {
+          if (!sip?.schemeCode || !(Number(sip.amount) > 0)) return;
+          const anchor = sip.lastAccruedDate || sip.sipStartDate || '';
+          if (!anchor) return;
+          const pendingDates = getPendingSipDates(anchor, sip.sipDay, todayIso);
+          if (pendingDates.length > 0) {
+            pendingByIndex.set(idx, pendingDates);
+            navCodesNeeded.add(String(sip.schemeCode));
+          }
+        });
+      }
+
+      if (codesToFetch.length === 0 && navCodesNeeded.size === 0) return;
 
       setRefreshingNavs(true);
       try {
@@ -223,6 +290,33 @@ const B2BMutualFundsTab = () => {
           }),
         );
 
+        const navSeriesByCode = new Map();
+        if (navCodesNeeded.size > 0) {
+          const fromDate = new Date();
+          fromDate.setFullYear(fromDate.getFullYear() - 1);
+          const fromIso = fromDate.toISOString().slice(0, 10);
+
+          await Promise.all(
+            Array.from(navCodesNeeded).map(async (code) => {
+              const hKey = `${code}:${todayIso}`;
+              if (!forceAll && navHistoryDayCache.has(hKey)) {
+                navSeriesByCode.set(code, navHistoryDayCache.get(hKey));
+                return;
+              }
+              const res = await invokePartnerApi('get_mf_scheme_nav', {
+                schemeCode: code,
+                from: fromIso,
+                to: todayIso,
+              });
+              const pts = (Array.isArray(res?.points) ? res.points : [])
+                .filter((p) => p?.date && Number(p?.nav) > 0)
+                .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+              navHistoryDayCache.set(hKey, pts);
+              navSeriesByCode.set(code, pts);
+            }),
+          );
+        }
+
         const applyFreshNav = (item) => {
           if (!item?.schemeCode) return item;
           const fresh = latestByCode.get(String(item.schemeCode));
@@ -241,7 +335,44 @@ const B2BMutualFundsTab = () => {
           };
         };
 
-        const nextSip = sipList.map(applyFreshNav);
+        const nextSip = sipList.map((sip, idx) => {
+          let updated = applyFreshNav(sip);
+          const pendingDates = pendingByIndex.get(idx);
+          if (pendingDates && pendingDates.length > 0) {
+            const pts = navSeriesByCode.get(String(updated.schemeCode)) || [];
+            const sipAmt = Number(updated.amount) || 0;
+            let accUnits = parseFloat(updated.units) || 0;
+            let accInvested = parseFloat(updated.investedAmount) || 0;
+            let accMonths = parseInt(updated.monthsInvested, 10) || 0;
+            let lastDate = updated.lastAccruedDate || updated.sipStartDate || '';
+
+            for (const d of pendingDates) {
+              const navPt = findNavOnOrAfter(pts, d);
+              if (!navPt) continue;
+              accUnits += (sipAmt * STAMP_DUTY_FACTOR) / navPt.nav;
+              accInvested += sipAmt;
+              accMonths += 1;
+              if (d > lastDate) lastDate = d;
+            }
+
+            if (lastDate !== (updated.lastAccruedDate || updated.sipStartDate || '')) {
+              const latestNavNum = Number(updated.latestNav);
+              updated = {
+                ...updated,
+                units: accUnits > 0 ? accUnits.toFixed(3) : updated.units,
+                investedAmount: accInvested > 0 ? String(Math.round(accInvested)) : updated.investedAmount,
+                monthsInvested: accMonths > 0 ? String(accMonths) : updated.monthsInvested,
+                lastAccruedDate: lastDate,
+                currentValue:
+                  Number.isFinite(latestNavNum) && latestNavNum > 0 && accUnits > 0
+                    ? String(Math.round(accUnits * latestNavNum))
+                    : updated.currentValue,
+              };
+            }
+          }
+          return updated;
+        });
+
         const nextLumpsum = lumpsumList.map(applyFreshNav);
         commitLists(nextSip, nextLumpsum);
       } catch {
@@ -250,7 +381,7 @@ const B2BMutualFundsTab = () => {
         setRefreshingNavs(false);
       }
     },
-    [sipList, lumpsumList, commitLists],
+    [sipList, lumpsumList, investsInMf, approvedByClient, commitLists],
   );
 
   // Auto-refresh stale NAVs once when opening Tab 6
@@ -295,6 +426,19 @@ const B2BMutualFundsTab = () => {
 
   const handleToggleApprovedByClient = useCallback(
     (checked) => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const defaultDay = String(Math.min(28, new Date().getDate()));
+      const stampedSips = checked
+        ? proposedSipList.map((s) => ({
+            ...s,
+            sipStartDate: s.sipStartDate || todayIso,
+            sipDay: s.sipDay || defaultDay,
+            monthsInvested: s.monthsInvested || '1',
+            investedAmount: s.investedAmount || s.amount || '',
+            lastAccruedDate: s.lastAccruedDate || todayIso,
+          }))
+        : proposedSipList;
+
       setAssetCategories((prev) => ({
         ...prev,
         investments: {
@@ -303,33 +447,46 @@ const B2BMutualFundsTab = () => {
             ...(prev.investments?.mutualFundsConfig || {}),
             investsInMutualFunds: false,
             approvedByClient: checked,
-            proposed: { sip: proposedSipList, lumpsum: proposedLumpsumList },
+            proposed: { sip: stampedSips, lumpsum: proposedLumpsumList },
           },
         },
       }));
-      syncToPlanTotals(proposedSipList, proposedLumpsumList, checked);
+      syncToPlanTotals(stampedSips, proposedLumpsumList, checked);
     },
     [proposedSipList, proposedLumpsumList, syncToPlanTotals, setAssetCategories],
   );
 
-  const makeSchemeItem = (scheme, isSip) => ({
-    schemeCode: scheme.schemeCode ?? null,
-    schemeName: textOf(scheme.schemeName) || (isSip ? 'Mutual Fund SIP' : 'Mutual Fund'),
-    amc: textOf(scheme.amc),
-    category: textOf(scheme.category),
-    subCategory: textOf(scheme.subCategory),
-    plan: textOf(scheme.plan),
-    option: textOf(scheme.option),
-    latestNav:
-      typeof scheme.latestNav === 'object'
-        ? scheme.latestNav?.nav ?? null
-        : scheme.latestNav ?? null,
-    navDate: textOf(scheme.navDate) || null,
-    expenseRatio: scheme.expenseRatio ?? null,
-    ...(isSip ? { amount: '' } : { investmentAmount: '' }),
-    units: '',
-    currentValue: '',
-  });
+  const makeSchemeItem = (scheme, isSip) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const defaultDay = String(Math.min(28, new Date().getDate()));
+    return {
+      schemeCode: scheme.schemeCode ?? null,
+      schemeName: textOf(scheme.schemeName) || (isSip ? 'Mutual Fund SIP' : 'Mutual Fund'),
+      amc: textOf(scheme.amc),
+      category: textOf(scheme.category),
+      subCategory: textOf(scheme.subCategory),
+      plan: textOf(scheme.plan),
+      option: textOf(scheme.option),
+      latestNav:
+        typeof scheme.latestNav === 'object'
+          ? scheme.latestNav?.nav ?? null
+          : scheme.latestNav ?? null,
+      navDate: textOf(scheme.navDate) || null,
+      expenseRatio: scheme.expenseRatio ?? null,
+      ...(isSip
+        ? {
+            amount: '',
+            sipStartDate: '',
+            sipDay: defaultDay,
+            monthsInvested: '',
+            investedAmount: '',
+            lastAccruedDate: todayIso,
+          }
+        : { investmentAmount: '' }),
+      units: '',
+      currentValue: '',
+    };
+  };
 
   const handleSelectSipScheme = useCallback(
     (scheme) => {
@@ -466,6 +623,20 @@ const B2BMutualFundsTab = () => {
           <span style={{ background: '#ffffff', border: '1px solid #e2e8f0', padding: '0.22rem 0.6rem', borderRadius: '999px', color: '#334155' }}>
             Lumpsum: {formatInr(lumpsumCorpusTotal)}
           </span>
+          {(() => {
+            const grossInv =
+              sipList.reduce((s, x) => s + (Number(x.investedAmount) || 0), 0) +
+              lumpsumList.reduce((s, x) => s + (Number(x.investmentAmount) || 0), 0);
+            if (!(grossInv > 0)) return null;
+            return (
+              <span
+                title="Net Total Amount Invested after 0.005% stamp duty"
+                style={{ background: '#ffffff', border: '1px solid #e2e8f0', padding: '0.22rem 0.6rem', borderRadius: '999px', color: '#334155' }}
+              >
+                Total Invested: {formatInr(Math.round(grossInv * STAMP_DUTY_FACTOR))}
+              </span>
+            );
+          })()}
           <span style={{ background: '#eef2ff', color: 'var(--primary)', padding: '0.24rem 0.7rem', borderRadius: '999px', fontWeight: 700 }}>
             Portfolio Total: {formatInr(totalPortfolioValue)}
           </span>
@@ -723,6 +894,29 @@ const B2BMutualFundsTab = () => {
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                      {(() => {
+                        const invAmt = Number(sip.investedAmount) || 0;
+                        const netInv = Math.round(invAmt * STAMP_DUTY_FACTOR);
+                        const gain = calcVal > 0 && netInv > 0 ? calcVal - netInv : null;
+                        if (gain === null) return null;
+                        return (
+                          <span
+                            style={{
+                              fontSize: '0.73rem',
+                              fontWeight: 700,
+                              padding: '0.2rem 0.5rem',
+                              borderRadius: '999px',
+                              background: gain >= 0 ? '#f0fdf4' : '#fef2f2',
+                              color: gain >= 0 ? '#15803d' : '#b91c1c',
+                              whiteSpace: 'nowrap',
+                              marginRight: '0.2rem',
+                            }}
+                          >
+                            {gain >= 0 ? '+' : ''}
+                            {formatInr(gain)}
+                          </span>
+                        );
+                      })()}
                       <button
                         type="button"
                         disabled={!sip.schemeCode}
@@ -768,17 +962,17 @@ const B2BMutualFundsTab = () => {
                     </div>
                   </div>
 
-                  {/* Bottom Row: Monthly SIP Amount + No. of Units + Current Value */}
+                  {/* Bottom Row: Monthly SIP Amount + Start Date + Months + Total Invested + Units + Current Value */}
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
                       gap: '0.65rem',
                     }}
                   >
                     <div>
                       <label style={{ fontSize: '0.72rem', color: '#6b7280', fontWeight: 600, display: 'block', marginBottom: '0.2rem' }}>
-                        Monthly SIP Amount (₹)
+                        Monthly SIP (₹)
                       </label>
                       <CurrencyInput
                         className="conversational-input"
@@ -786,21 +980,108 @@ const B2BMutualFundsTab = () => {
                         value={sip.amount ?? ''}
                         onValueChange={(v) => {
                           const amount = toStored(v);
+                          const numAmt = parseFloat(amount);
+                          const months = parseFloat(sip.monthsInvested);
+                          const autoInv =
+                            Number.isFinite(numAmt) && numAmt > 0 && Number.isFinite(months) && months > 0
+                              ? String(Math.round(numAmt * months))
+                              : sip.investedAmount;
+
                           if (!investsInMf && hasNavCalc) {
-                            const numAmt = parseFloat(amount);
                             const nav = parseFloat(sip.latestNav);
                             if (Number.isFinite(numAmt) && numAmt > 0) {
                               handleUpdateSip(index, {
                                 amount,
+                                investedAmount: autoInv || amount,
+                                monthsInvested: sip.monthsInvested || '1',
                                 units: (numAmt / nav).toFixed(3),
                                 currentValue: String(Math.round(numAmt)),
                               });
                               return;
                             }
-                            handleUpdateSip(index, { amount, units: '', currentValue: '' });
+                            handleUpdateSip(index, { amount, units: '', currentValue: '', investedAmount: '' });
                             return;
                           }
-                          handleUpdateSip(index, { amount });
+                          handleUpdateSip(index, { amount, investedAmount: autoInv });
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '0.72rem', color: '#6b7280', fontWeight: 600, display: 'block', marginBottom: '0.2rem' }}>
+                        SIP Start Date
+                      </label>
+                      <input
+                        type="date"
+                        className="conversational-input"
+                        value={sip.sipStartDate ?? ''}
+                        onChange={(e) => {
+                          const sipStartDate = e.target.value;
+                          const todayIso = new Date().toISOString().slice(0, 10);
+                          const elapsed = countElapsedSipMonths(sipStartDate, todayIso);
+                          const sipDay = sipStartDate
+                            ? String(Math.min(28, Math.max(1, Number(sipStartDate.slice(8, 10)) || 5)))
+                            : sip.sipDay || '5';
+                          const numAmt = parseFloat(sip.amount);
+                          const nextInvested =
+                            elapsed > 0 && Number.isFinite(numAmt) && numAmt > 0
+                              ? String(Math.round(numAmt * elapsed))
+                              : sip.investedAmount;
+                          handleUpdateSip(index, {
+                            sipStartDate,
+                            sipDay,
+                            monthsInvested: elapsed > 0 ? String(elapsed) : sip.monthsInvested,
+                            investedAmount: nextInvested,
+                            lastAccruedDate: sip.lastAccruedDate || todayIso,
+                          });
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '0.72rem', color: '#6b7280', fontWeight: 600, display: 'block', marginBottom: '0.2rem' }}>
+                        Months Invested
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        className="conversational-input"
+                        placeholder="e.g. 40"
+                        value={sip.monthsInvested ?? ''}
+                        onChange={(e) => {
+                          const monthsInvested = sanitizeDecimal(e.target.value);
+                          const numMonths = parseFloat(monthsInvested);
+                          const numAmt = parseFloat(sip.amount);
+                          const todayIso = new Date().toISOString().slice(0, 10);
+                          const nextInvested =
+                            Number.isFinite(numMonths) && numMonths > 0 && Number.isFinite(numAmt) && numAmt > 0
+                              ? String(Math.round(numAmt * numMonths))
+                              : monthsInvested === ''
+                              ? ''
+                              : sip.investedAmount;
+                          handleUpdateSip(index, {
+                            monthsInvested,
+                            investedAmount: nextInvested,
+                            lastAccruedDate: sip.lastAccruedDate || todayIso,
+                          });
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '0.72rem', color: '#6b7280', fontWeight: 600, display: 'block', marginBottom: '0.2rem' }}>
+                        Total Invested (₹)
+                      </label>
+                      <CurrencyInput
+                        className="conversational-input"
+                        placeholder="0"
+                        value={sip.investedAmount ?? ''}
+                        onValueChange={(v) => {
+                          const todayIso = new Date().toISOString().slice(0, 10);
+                          handleUpdateSip(index, {
+                            investedAmount: toStored(v),
+                            lastAccruedDate: sip.lastAccruedDate || todayIso,
+                          });
                         }}
                       />
                     </div>
@@ -936,7 +1217,8 @@ const B2BMutualFundsTab = () => {
             {lumpsumList.map((item, index) => {
               const calcVal = computeHoldingValue(item);
               const investedAmt = Number(item.investmentAmount) || 0;
-              const gain = calcVal > 0 && investedAmt > 0 ? calcVal - investedAmt : null;
+              const netInvestedAmt = Math.round(investedAmt * STAMP_DUTY_FACTOR);
+              const gain = calcVal > 0 && netInvestedAmt > 0 ? calcVal - netInvestedAmt : null;
               const hasNavCalc = item.latestNav != null && Number(item.latestNav) > 0 && !item.isManual;
 
               return (

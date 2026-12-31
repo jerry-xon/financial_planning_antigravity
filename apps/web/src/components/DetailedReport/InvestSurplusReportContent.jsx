@@ -87,7 +87,7 @@ const ContactFinbrellaHelpButton = ({ familyMembers, user }) => {
     );
 };
 
-const InvestSurplusReportContent = () => {
+const InvestSurplusReportContent = ({ isB2B = false }) => {
     const navigateToDetailReport = useNavigateToDetailReport();
     const { user } = useAuth();
     const {
@@ -212,21 +212,25 @@ const InvestSurplusReportContent = () => {
                     </p>
                 )}
 
-                <div className="ius-footer-help">
-                    <ContactFinbrellaHelpButton familyMembers={familyMembers} user={user} />
-                </div>
+                {!isB2B && (
+                    <div className="ius-footer-help">
+                        <ContactFinbrellaHelpButton familyMembers={familyMembers} user={user} />
+                    </div>
+                )}
             </div>
 
-            <div className="ius-planner-cta">
-                <button
-                    type="button"
-                    className="btn btn-primary ius-full-planner-btn"
-                    onClick={() => navigateToDetailReport('fix_your_financial_gaps')}
-                >
-                    Full allocation planner
-                    <ArrowRight size={18} />
-                </button>
-            </div>
+            {!isB2B && (
+                <div className="ius-planner-cta">
+                    <button
+                        type="button"
+                        className="btn btn-primary ius-full-planner-btn"
+                        onClick={() => navigateToDetailReport('fix_your_financial_gaps')}
+                    >
+                        Full allocation planner
+                        <ArrowRight size={18} />
+                    </button>
+                </div>
+            )}
 
             <style>{`
                 .ius-section { display: flex; flex-direction: column; gap: 1.5rem; padding: 0 1rem; margin-top: 2.5rem; }

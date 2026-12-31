@@ -25,6 +25,7 @@ const NON_SNAPSHOT_DETAIL_KEYS = [
     ['cash', 'cashInHand'],
     ['investments', 'equity'],
     ['investments', 'fixedDeposit'],
+    ['investments', 'swp'],
     ['insurance', 'ulip'],
     ['retirement', 'epf'],
     ['retirement', 'ppf'],
@@ -289,6 +290,7 @@ export function classifyWealthSnapshot(assetCategories = {}) {
         getAssetAmount(assetCategories.investments?.equity),
         getAssetAmount(assetCategories.investments?.mutualFunds),
         sumFixedDeposits(assetCategories.investments?.fixedDeposit),
+        getAssetAmount(assetCategories.investments?.swp),
         getAssetAmount(assetCategories.insurance?.ulip),
     ].reduce((s, v) => s + v, 0);
 
@@ -351,6 +353,7 @@ export function getPortfolioBreakdownTotal(assetCategories = {}) {
         getAssetAmount(assetCategories.investments?.equity),
         getAssetAmount(assetCategories.investments?.mutualFunds),
         sumFixedDeposits(assetCategories.investments?.fixedDeposit),
+        getAssetAmount(assetCategories.investments?.swp),
         getAssetAmount(assetCategories.insurance?.ulip),
         getAssetAmount(assetCategories.retirement?.epf),
         getAssetAmount(assetCategories.retirement?.ppf),

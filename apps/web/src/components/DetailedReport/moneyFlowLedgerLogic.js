@@ -83,8 +83,11 @@ export function getLedgerNetIncomeMonthly(income, familyMembers, hasSpouseIncome
         total += getMemberNetInflowForLedger(spouseDetail, spouseMember ? spouseType : 'Private Sector');
     }
 
-    if (total > 0) return Math.round(total);
-    return Math.round(getHouseholdMonthlyInflow(income, familyMembers, hasSpouseIncome, resolveEmploymentType));
+    if (total > 0) return Math.round(total + (parseFloat(income?.swp) || 0));
+    return Math.round(
+        getHouseholdMonthlyInflow(income, familyMembers, hasSpouseIncome, resolveEmploymentType)
+        + (parseFloat(income?.swp) || 0),
+    );
 }
 
 export function usesMarchFebruarySalaryYear(employmentType) {

@@ -1,15 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { formatCurrency } from '../CashFlowModule/CashFlowLogic';
 import { getGoalIcon } from '../DetailedFlow/goalIcons';
-import { JOURNEY_TABLE_ROWS } from './lifeJourneyTableLogic';
 
 const formatCell = (value) => {
     if (value === null || value === undefined) return '';
     return formatCurrency(Math.round(value));
 };
 
-const GoalIcons = ({ goals, size = 16 }) => {
-    if (!goals?.length) return null;
+const GoalIcons = ({ goals, size = 15 }) => {
+    if (!goals?.length) return <span className="lj-no-goal">—</span>;
     const visible = goals.slice(0, 3);
     const overflow = goals.length - visible.length;
 
@@ -33,98 +33,31 @@ const GoalIcons = ({ goals, size = 16 }) => {
     );
 };
 
-const OutflowPopover = ({ row, onClose }) => (
-    <div className="lj-popover fade-in" onClick={(e) => e.stopPropagation()}>
-        <div className="lj-popover-item">
-            <span>Household (Inflation adj.)</span>
-            <strong>{formatCurrency(row.householdOutflow)}</strong>
-        </div>
-        <div className="lj-popover-item">
-            <span>EMIs</span>
-            <strong>{formatCurrency(row.emiOutflow)}</strong>
-        </div>
-        <div className="lj-popover-item">
-            <span>Education expenses</span>
-            <strong>{formatCurrency(row.educationExpenses)}</strong>
-        </div>
-        {row.journeyAdjustments?.length > 0 && (
-            <>
-                <div className="lj-popover-divider" />
-                <div className="lj-popover-subtitle">Targeted Goals &amp; Adjustments</div>
-                {row.journeyAdjustments.map((adj, i) => (
-                    <div className="lj-popover-item" key={i}>
-                        <span style={{ color: 'var(--primary)' }}>{adj.name}</span>
-                        <strong style={{ color: 'var(--primary)' }}>{formatCurrency(adj.amount)}</strong>
-                    </div>
-                ))}
-            </>
-        )}
-        <div className="lj-popover-divider" />
-        <div className="lj-popover-total">
-            <span>Total outflow</span>
-            <strong>{formatCurrency(row.totalOutflow)}</strong>
-        </div>
-        <button type="button" className="lj-popover-close" onClick={onClose}>Close</button>
-    </div>
-);
-
-const SavingsPopover = ({ row, onClose }) => (
-    <div className="lj-popover fade-in" onClick={(e) => e.stopPropagation()}>
-        <div className="lj-popover-subtitle">Savings &amp; Investments Breakdown</div>
-        <div className="lj-popover-item">
-            <span>Insurance Premiums</span>
-            <strong>{formatCurrency(row.insurancePremium)}</strong>
-        </div>
-        <div className="lj-popover-item">
-            <span>PPF</span>
-            <strong>{formatCurrency(row.savingsBreakdown?.ppf)}</strong>
-        </div>
-        <div className="lj-popover-item">
-            <span>NPS</span>
-            <strong>{formatCurrency(row.savingsBreakdown?.nps)}</strong>
-        </div>
-        <div className="lj-popover-item">
-            <span>RD</span>
-            <strong>{formatCurrency(row.savingsBreakdown?.rdTotal)}</strong>
-        </div>
-        <div className="lj-popover-item">
-            <span>MF-SIP</span>
-            <strong>{formatCurrency(row.savingsBreakdown?.sip)}</strong>
-        </div>
-        <div className="lj-popover-item">
-            <span>Any other savings</span>
-            <strong>{formatCurrency(row.savingsBreakdown?.otherSaving)}</strong>
-        </div>
-        <div className="lj-popover-divider" />
-        <div className="lj-popover-total">
-            <span>Total Savings</span>
-            <strong>{formatCurrency(row.savingsAndInvestments)}</strong>
-        </div>
-        <button type="button" className="lj-popover-close" onClick={onClose}>Close</button>
-    </div>
-);
-
 const TransposedJourneyTable = ({ projections, goalsByYear, hasGoals }) => {
-    const [activePopover, setActivePopover] = useState(null);
-    const [selectedYear, setSelectedYear] = useState(null);
-    const [mobileView, setMobileView] = useState('card'); // 'card' | 'table'
-    const popoverRef = useRef(null);
+    const [showAllYears, setShowAllYears] = useState(false);
+    const [expandedYear, setExpandedYear] = useState(null);
 
-    useEffect(() => {
-        if (projections?.length && !selectedYear) {
-            setSelectedYear(projections[0].year);
-        }
-    }, [projections, selectedYear]);
+    const hasNonZeroTax = useMemo(
+        () => (projections || []).some((p) => Math.round(p.approxTax || 0) !== 0),
+        [projections],
+    );
 
-    useEffect(() => {
-        const handleClickOutside = (event) => {
-            if (popoverRef.current && !popoverRef.current.contains(event.target)) {
-                setActivePopover(null);
-            }
-        };
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, []);
+    const visibleRows = useMemo(() => {
+        if (!projections?.length) return [];
+        if (showAllYears || projections.length <= 6) return projections;
+
+        const firstYear = projections[0].year;
+        const lastYear = projections[projections.length - 1].year;
+        return projections.filter((p) => {
+            const offset = p.year - firstYear;
+            const isGoalYear = Boolean(goalsByYear?.[p.year]?.length);
+            return p.year === firstYear
+                || p.year === lastYear
+                || isGoalYear
+                || offset === 5
+                || offset % 10 === 0;
+        });
+    }, [projections, showAllYears, goalsByYear]);
 
     if (!projections?.length) {
         return (
@@ -136,214 +69,198 @@ const TransposedJourneyTable = ({ projections, goalsByYear, hasGoals }) => {
         );
     }
 
-    const years = projections.map((p) => p.year);
-    const projectionByYear = Object.fromEntries(projections.map((p) => [p.year, p]));
-    const currentSelectedRow = projectionByYear[selectedYear] || projections[0];
-
     return (
-        <div ref={popoverRef}>
-            <div className="lj-mobile-controls">
-                <div className="lj-mobile-toggle">
+        <div className="lj-lite-wrap card">
+            <div className="lj-lite-toolbar">
+                <div className="lj-lite-filter-pills" role="group" aria-label="Year filter">
                     <button
                         type="button"
-                        className={`lj-mob-btn ${mobileView === 'card' ? 'active' : ''}`}
-                        onClick={() => setMobileView('card')}
+                        className={`lj-filter-btn ${!showAllYears ? 'active' : ''}`}
+                        onClick={() => setShowAllYears(false)}
                     >
-                        Card View
+                        Milestone Years
                     </button>
                     <button
                         type="button"
-                        className={`lj-mob-btn ${mobileView === 'table' ? 'active' : ''}`}
-                        onClick={() => setMobileView('table')}
+                        className={`lj-filter-btn ${showAllYears ? 'active' : ''}`}
+                        onClick={() => setShowAllYears(true)}
                     >
-                        Full Table
+                        All Years ({projections.length})
                     </button>
                 </div>
-
-                {mobileView === 'card' && (
-                    <div className="lj-year-select-wrap">
-                        <label htmlFor="lj-year-select" className="lj-year-select-label">Select Year:</label>
-                        <select
-                            id="lj-year-select"
-                            className="lj-year-select"
-                            value={selectedYear || years[0]}
-                            onChange={(e) => setSelectedYear(Number(e.target.value))}
-                        >
-                            {years.map((y) => (
-                                <option key={y} value={y}>
-                                    {y} {goalsByYear[y]?.length ? `(${goalsByYear[y].length} goal${goalsByYear[y].length > 1 ? 's' : ''})` : ''}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                )}
+                <span className="lj-lite-hint">Click any year to view outflow &amp; savings breakdown</span>
             </div>
 
-            {mobileView === 'card' && currentSelectedRow && (
-                <div className="lj-mobile-card-view card">
-                    <div className="lj-mob-card-header">
-                        <div>
-                            <span className="lj-mob-year-badge">Year {currentSelectedRow.year}</span>
-                            <h4 style={{ margin: '0.25rem 0 0', fontSize: '1.1rem' }}>Projections &amp; Cash Flow</h4>
-                        </div>
-                        {hasGoals && <GoalIcons goals={goalsByYear[currentSelectedRow.year]} size={20} />}
-                    </div>
-
-                    <div className="lj-mob-card-body">
-                        {JOURNEY_TABLE_ROWS.map((rowDef) => {
-                            const val = currentSelectedRow[rowDef.key];
-                            const isNegative = rowDef.role === 'result' && val < 0;
-                            const isTaxColored = rowDef.highlightNonZero && val !== 0;
-                            const popoverKey = `${rowDef.breakdown}-${currentSelectedRow.year}`;
-
-                            return (
-                                <div
-                                    key={rowDef.key}
-                                    className={[
-                                        'lj-mob-row',
-                                        `lj-mob-row-${rowDef.role}`,
-                                        isNegative ? 'is-negative' : '',
-                                    ].filter(Boolean).join(' ')}
-                                >
-                                    <span className="lj-mob-row-label">{rowDef.label}</span>
-                                    <div className="lj-mob-row-value">
-                                        {rowDef.breakdown ? (
-                                            <button
-                                                type="button"
-                                                className="lj-breakdown-btn"
-                                                onClick={() => setActivePopover(
-                                                    activePopover === popoverKey ? null : popoverKey,
-                                                )}
-                                            >
-                                                {formatCell(val)}
-                                            </button>
-                                        ) : (
-                                            <strong className={[
-                                                isNegative ? 'lj-cell-negative' : '',
-                                                isTaxColored && val < 0 ? 'lj-cell-tax-refund' : '',
-                                                isTaxColored && val > 0 ? 'lj-cell-tax-due' : '',
-                                                rowDef.role === 'result' && val >= 0 ? 'lj-cell-surplus-positive' : '',
-                                            ].filter(Boolean).join(' ')}>
-                                                {formatCell(val)}
-                                            </strong>
-                                        )}
-                                        {activePopover === popoverKey && rowDef.breakdown === 'outflow' && (
-                                            <OutflowPopover row={currentSelectedRow} onClose={() => setActivePopover(null)} />
-                                        )}
-                                        {activePopover === popoverKey && rowDef.breakdown === 'savings' && (
-                                            <SavingsPopover row={currentSelectedRow} onClose={() => setActivePopover(null)} />
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-            )}
-
-            <div className={`lj-table-scroll ${mobileView === 'card' ? 'lj-hide-desktop-only' : ''}`}>
-                <table className="lj-table">
+            <div className="lj-vertical-wrap">
+                <table className="lj-vertical-table">
                     <thead>
                         <tr>
-                            <th className="lj-sticky-col lj-th-label">Particular (₹)</th>
-                            {years.map((year) => (
-                                <th key={year} className="lj-year-col">
-                                    <span className="lj-col-year">{year}</span>
-                                    <GoalIcons goals={goalsByYear[year]} size={14} />
-                                </th>
-                            ))}
+                            <th>Year (Age)</th>
+                            <th className="lj-num">Net Inflow</th>
+                            {hasNonZeroTax && <th className="lj-num">Tax Adj.</th>}
+                            <th className="lj-num">Total Outflow</th>
+                            <th className="lj-num">Savings &amp; Inv.</th>
+                            <th className="lj-num">Investible Surplus</th>
+                            {hasGoals && <th>Goals</th>}
+                            <th className="lj-num">Details</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {JOURNEY_TABLE_ROWS.map((rowDef) => (
-                            <tr key={rowDef.key} className={`lj-data-row lj-row-${rowDef.role}`}>
-                                <td className={`lj-row-label lj-sticky-col lj-row-${rowDef.role}`}>
-                                    <span className="lj-sign">{rowDef.sign}</span>
-                                    <span>{rowDef.label}</span>
-                                </td>
-                                {years.map((year) => {
-                                    const row = projectionByYear[year];
-                                    const val = row?.[rowDef.key];
-                                    const isNegative = rowDef.role === 'result' && val < 0;
-                                    const isTaxColored = rowDef.highlightNonZero && val !== 0;
-                                    const popoverKey = `${rowDef.breakdown}-${year}`;
+                        {visibleRows.map((row) => {
+                            const isExpanded = expandedYear === row.year;
+                            const yearGoals = goalsByYear?.[row.year] || [];
+                            const colCount = 6 + (hasNonZeroTax ? 1 : 0) + (hasGoals ? 1 : 0);
 
-                                    return (
-                                        <td
-                                            key={`${rowDef.key}-${year}`}
-                                            className={[
-                                                'lj-cell',
-                                                rowDef.breakdown ? 'lj-cell-breakdown' : '',
-                                                isNegative ? 'lj-cell-negative' : '',
-                                                isTaxColored && val < 0 ? 'lj-cell-tax-refund' : '',
-                                                isTaxColored && val > 0 ? 'lj-cell-tax-due' : '',
-                                                rowDef.role === 'result' && val >= 0 ? 'lj-cell-surplus-positive' : '',
-                                            ].filter(Boolean).join(' ')}
-                                        >
-                                            {rowDef.breakdown ? (
-                                                <button
-                                                    type="button"
-                                                    className="lj-breakdown-btn"
-                                                    onClick={() => setActivePopover(
-                                                        activePopover === popoverKey ? null : popoverKey,
-                                                    )}
-                                                >
-                                                    {formatCell(val)}
-                                                </button>
-                                            ) : (
-                                                formatCell(val)
-                                            )}
-                                            {activePopover === popoverKey && rowDef.breakdown === 'outflow' && (
-                                                <OutflowPopover row={row} onClose={() => setActivePopover(null)} />
-                                            )}
-                                            {activePopover === popoverKey && rowDef.breakdown === 'savings' && (
-                                                <SavingsPopover row={row} onClose={() => setActivePopover(null)} />
+                            return (
+                                <React.Fragment key={row.year}>
+                                    <tr
+                                        className={`lj-vrow ${isExpanded ? 'lj-vrow--expanded' : ''}`}
+                                        onClick={() => setExpandedYear(isExpanded ? null : row.year)}
+                                    >
+                                        <td>
+                                            <strong>{row.year}</strong>
+                                            {row.age !== undefined && (
+                                                <span className="lj-age-tag">Age {row.age}</span>
                                             )}
                                         </td>
-                                    );
-                                })}
-                            </tr>
-                        ))}
-                        {hasGoals && (
-                            <tr className="lj-data-row lj-row-goals">
-                                <td className="lj-row-label lj-sticky-col lj-row-goals">
-                                    <span className="lj-sign">★</span>
-                                    <span>Life Goals</span>
-                                </td>
-                                {years.map((year) => (
-                                    <td key={`goals-${year}`} className="lj-cell lj-cell-goals">
-                                        <GoalIcons goals={goalsByYear[year]} size={18} />
-                                    </td>
-                                ))}
-                            </tr>
-                        )}
+                                        <td className="lj-num">{formatCell(row.netInflowAfterTax)}</td>
+                                        {hasNonZeroTax && (
+                                            <td className={`lj-num ${row.approxTax < 0 ? 'lj-cell-tax-refund' : row.approxTax > 0 ? 'lj-cell-tax-due' : ''}`}>
+                                                {formatCell(row.approxTax)}
+                                            </td>
+                                        )}
+                                        <td className="lj-num">{formatCell(row.totalOutflow)}</td>
+                                        <td className="lj-num">{formatCell(row.savingsAndInvestments)}</td>
+                                        <td className={`lj-num lj-surplus-cell ${row.netInvestibleSurplus < 0 ? 'negative' : 'positive'}`}>
+                                            {formatCell(row.netInvestibleSurplus)}
+                                        </td>
+                                        {hasGoals && (
+                                            <td>
+                                                <GoalIcons goals={yearGoals} size={15} />
+                                            </td>
+                                        )}
+                                        <td className="lj-num">
+                                            <button
+                                                type="button"
+                                                className="lj-expand-btn"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setExpandedYear(isExpanded ? null : row.year);
+                                                }}
+                                                aria-expanded={isExpanded}
+                                            >
+                                                {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                                            </button>
+                                        </td>
+                                    </tr>
+
+                                    {isExpanded && (
+                                        <tr className="lj-detail-row">
+                                            <td colSpan={colCount}>
+                                                <div className="lj-detail-grid">
+                                                    <div className="lj-detail-box">
+                                                        <h5>Outflows Breakdown ({formatCell(row.totalOutflow)})</h5>
+                                                        <div className="lj-detail-item">
+                                                            <span>Household (Inflation adj.)</span>
+                                                            <strong>{formatCell(row.householdOutflow)}</strong>
+                                                        </div>
+                                                        <div className="lj-detail-item">
+                                                            <span>EMIs</span>
+                                                            <strong>{formatCell(row.emiOutflow)}</strong>
+                                                        </div>
+                                                        <div className="lj-detail-item">
+                                                            <span>Education expenses</span>
+                                                            <strong>{formatCell(row.educationExpenses)}</strong>
+                                                        </div>
+                                                        {(row.journeyAdjustments || []).map((adj, idx) => (
+                                                            <div key={idx} className="lj-detail-item lj-detail-accent">
+                                                                <span>{adj.name}</span>
+                                                                <strong>{formatCell(adj.amount)}</strong>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+
+                                                    <div className="lj-detail-box">
+                                                        <h5>Savings &amp; Investments ({formatCell(row.savingsAndInvestments)})</h5>
+                                                        <div className="lj-detail-item">
+                                                            <span>Insurance Premiums</span>
+                                                            <strong>{formatCell(row.insurancePremium)}</strong>
+                                                        </div>
+                                                        <div className="lj-detail-item">
+                                                            <span>MF-SIP</span>
+                                                            <strong>{formatCell(row.savingsBreakdown?.sip)}</strong>
+                                                        </div>
+                                                        <div className="lj-detail-item">
+                                                            <span>PPF</span>
+                                                            <strong>{formatCell(row.savingsBreakdown?.ppf)}</strong>
+                                                        </div>
+                                                        <div className="lj-detail-item">
+                                                            <span>NPS</span>
+                                                            <strong>{formatCell(row.savingsBreakdown?.nps)}</strong>
+                                                        </div>
+                                                        <div className="lj-detail-item">
+                                                            <span>RD</span>
+                                                            <strong>{formatCell(row.savingsBreakdown?.rdTotal)}</strong>
+                                                        </div>
+                                                        <div className="lj-detail-item">
+                                                            <span>Other Savings</span>
+                                                            <strong>{formatCell(row.savingsBreakdown?.otherSaving)}</strong>
+                                                        </div>
+                                                    </div>
+
+                                                    {yearGoals.length > 0 && (
+                                                        <div className="lj-detail-box">
+                                                            <h5>Life Goals in {row.year}</h5>
+                                                            {yearGoals.map((g) => (
+                                                                <div key={g.id} className="lj-detail-item">
+                                                                    <span>{g.name}</span>
+                                                                    <strong>{formatCell(g.futureCost)}</strong>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    )}
+                                </React.Fragment>
+                            );
+                        })}
                     </tbody>
                 </table>
             </div>
 
             <style>{`
-                .lj-mobile-controls { display: none; margin-bottom: 1rem; flex-direction: column; gap: 0.75rem; }
-                .lj-mobile-toggle { display: flex; gap: 0; background: var(--bg-main); padding: 4px; border-radius: 8px; border: 1px solid var(--border); width: fit-content; }
-                .lj-mob-btn { padding: 0.4rem 0.85rem; border: none; border-radius: 6px; background: transparent; color: var(--text-muted); font-weight: 600; font-size: 0.8rem; cursor: pointer; }
-                .lj-mob-btn.active { background: var(--primary); color: white; }
-                .lj-year-select-wrap { display: flex; align-items: center; gap: 0.5rem; }
-                .lj-year-select-label { font-size: 0.82rem; font-weight: 600; color: var(--text-muted); }
-                .lj-year-select { padding: 0.45rem 0.75rem; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-main); font-size: 0.88rem; font-weight: 600; flex: 1; }
+                .lj-lite-wrap { padding: 1.15rem; }
+                .lj-lite-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.9rem; }
+                .lj-lite-filter-pills { display: inline-flex; gap: 4px; background: var(--bg-main, #f1f5f9); padding: 4px; border-radius: 8px; border: 1px solid var(--border); }
+                .lj-filter-btn { padding: 0.4rem 0.85rem; border: none; border-radius: 6px; background: transparent; color: var(--text-muted); font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+                .lj-filter-btn.active { background: var(--primary, #2563eb); color: #fff; }
+                .lj-lite-hint { font-size: 0.8rem; color: var(--text-muted); }
 
-                .lj-mobile-card-view { padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
-                .lj-mob-card-header { display: flex; justify-content: space-between; align-items: flex-start; }
-                .lj-mob-year-badge { font-size: 0.72rem; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: 0.04em; }
-                .lj-mob-card-body { display: flex; flex-direction: column; gap: 0.6rem; }
-                .lj-mob-row { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.75rem; border-radius: 6px; font-size: 0.85rem; border-bottom: 1px solid var(--border); }
-                .lj-mob-row-subtotal { background: rgba(37,99,235,0.06); font-weight: 700; }
-                .lj-mob-row-result { background: rgba(16,185,129,0.08); font-weight: 700; }
-                .lj-mob-row-label { color: var(--text-main); }
-                .lj-mob-row-value { position: relative; }
+                .lj-vertical-wrap { overflow-x: auto; }
+                .lj-vertical-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+                .lj-vertical-table th, .lj-vertical-table td { padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+                .lj-vertical-table th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); background: #f8fafc; }
+                .lj-vertical-table th.lj-num, .lj-vertical-table td.lj-num { text-align: right; font-variant-numeric: tabular-nums; }
 
-                @media (max-width: 640px) {
-                    .lj-mobile-controls { display: flex; }
-                    .lj-hide-desktop-only { display: none; }
-                }
+                .lj-vrow { cursor: pointer; transition: background 0.15s ease; }
+                .lj-vrow:hover { background: #f8fafc; }
+                .lj-vrow--expanded { background: rgba(37, 99, 235, 0.05); }
+                .lj-age-tag { margin-left: 0.45rem; font-size: 0.74rem; color: var(--text-muted); font-weight: 500; }
+                .lj-surplus-cell { font-weight: 700; }
+                .lj-surplus-cell.positive { color: #059669; }
+                .lj-surplus-cell.negative { color: #dc2626; }
+                .lj-no-goal { color: var(--text-muted); }
+                .lj-expand-btn { border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 0.25rem 0.4rem; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-muted); }
+
+                .lj-detail-row td { background: #f8fafc; padding: 0.9rem 1rem; white-space: normal; }
+                .lj-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; }
+                .lj-detail-box { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 0.9rem; display: flex; flex-direction: column; gap: 0.35rem; }
+                .lj-detail-box h5 { margin: 0 0 0.3rem; font-size: 0.8rem; font-weight: 700; color: var(--text-main); border-bottom: 1px solid var(--border); padding-bottom: 0.35rem; }
+                .lj-detail-item { display: flex; justify-content: space-between; gap: 0.75rem; font-size: 0.8rem; color: var(--text-muted); }
+                .lj-detail-item strong { color: var(--text-main); font-variant-numeric: tabular-nums; }
+                .lj-detail-accent span, .lj-detail-accent strong { color: var(--primary, #2563eb); }
             `}</style>
         </div>
     );
